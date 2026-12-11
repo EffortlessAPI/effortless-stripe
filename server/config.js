@@ -61,12 +61,13 @@ function projectNameFrom(dir) {
   return path.basename(path.resolve(dir, '..', '..')) || 'effortless-project';
 }
 
-/** The settings as the server and the scripts use them: defaults, then the file, then the sign-in seed for what is blank. */
-export function loadConfig(dir = SEED_DIR, env = process.env) {
+/** The settings as the server and the scripts use them: defaults, then the file (and `answers`), then the sign-in seed for what is blank. */
+export function loadConfig(dir = SEED_DIR, env = process.env, answers = {}) {
   let file = {};
   try { file = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`stripe: ${configPath(dir)} is not valid JSON (${e.message})`);
   }
+  file = { ...file, ...answers }; // answers not yet written (install.mjs --set)
   const unknown = Object.keys(file).filter((k) => !SETTINGS.some((s) => s.key === k));
   if (unknown.length) throw new Error(`stripe: unknown setting(s) in stripe.config.json: ${unknown.join(', ')} (every setting is declared in effortless-seed.json)`);
 

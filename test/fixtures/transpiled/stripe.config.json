@@ -1,0 +1,9 @@
+{
+  "payTable": "Registrations",
+  "payAmountField": "AmountToPay",
+  "productsTable": "Products",
+  "pricesTable": "ProductPrices",
+  "peopleTable": "Participants",
+  "peopleKeyField": "ParticipantId",
+  "peopleEmailField": "Email"
+}

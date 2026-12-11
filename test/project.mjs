@@ -98,12 +98,12 @@ export const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1
  * The project's server: express.json() first (as the Loops template has it, so the doorbell must work behind it),
  * the seed, a project route, and a 404 for the rest. Returns { base, call, payments, close }.
  */
-export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {}, signIn = true, isOwner, fetchImpl, start = true, jsonFirst = true }) {
+export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {}, signIn = true, isOwner, fetchImpl, start = true, jsonFirst = true, people, dbUrl }) {
   const dir = configDir(config);
-  const pool = new pg.Pool({ connectionString: db.url, max: 4 });
-  const si = signIn ? fakeSignIn(pool) : null;
+  const pool = new pg.Pool({ connectionString: dbUrl || db.url, max: 4 });
+  const si = signIn ? fakeSignIn(pool, people) : null;
   const payments = stripePayments({ pool, signIn: si, dir, env: { STRIPE_SECRET_KEY: stripe.key, STRIPE_PUBLISHABLE_KEY: 'pk_test_stub', ...env },
-    apiBase: stripe.base, log: silent, isOwner, fetchImpl, feedEveryMs: 3600000 });
+    apiBase: stripe.base, log: process.env.STRIPE_TEST_LOG ? console : silent, isOwner, fetchImpl, feedEveryMs: 3600000 });
   const app = express();
   if (jsonFirst) app.use(express.json());
   app.use(payments.middleware);

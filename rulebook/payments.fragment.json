@@ -1,0 +1,234 @@
+{
+  "_comment": "Made by scripts/fragments.mjs for an example mapping (Participants pay for Registrations); install.mjs writes the same tables named for the project's own mapping.",
+  "Payments": {
+    "Description": "Payments Stripe reported, one row each, written by the server (Stripe's page, a saved card, a subscription's invoice). Do not edit: the editor's \"Save changes\" must not be used on this table.",
+    "schema": [
+      {
+        "name": "PaymentId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": false,
+        "Description": "pay-<Stripe id>: made from Stripe's id, so the same payment is never written twice."
+      },
+      {
+        "name": "Name",
+        "datatype": "string",
+        "type": "calculated",
+        "formula": "={{Description}}",
+        "nullable": true,
+        "Description": "What was paid for."
+      },
+      {
+        "name": "Registration",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "Registrations",
+        "nullable": true,
+        "Description": "The Registration this paid for."
+      },
+      {
+        "name": "Participant",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "Participants",
+        "nullable": true,
+        "Description": "Who paid, when they were signed in. Empty for a guest."
+      },
+      {
+        "name": "ProductPrice",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "ProductPrices",
+        "nullable": true,
+        "Description": "The catalog price bought, when it was one."
+      },
+      {
+        "name": "Subscription",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "Subscriptions",
+        "nullable": true,
+        "Description": "The subscription this paid a period of."
+      },
+      {
+        "name": "Description",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "What was paid for, as on Stripe's page."
+      },
+      {
+        "name": "Amount",
+        "datatype": "number",
+        "type": "raw",
+        "nullable": true,
+        "Description": "What came in, in the currency's major unit."
+      },
+      {
+        "name": "Currency",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "Three letters, lower case."
+      },
+      {
+        "name": "Quantity",
+        "datatype": "integer",
+        "type": "raw",
+        "nullable": true,
+        "Description": "How many of the price, for a catalog purchase."
+      },
+      {
+        "name": "BuyerEmail",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "The email the buyer gave Stripe."
+      },
+      {
+        "name": "PaidAt",
+        "datatype": "datetime",
+        "type": "raw",
+        "nullable": true,
+        "Description": "When Stripe took the money."
+      },
+      {
+        "name": "StripePaymentIntentId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "pi_...: what a refund goes back through."
+      },
+      {
+        "name": "StripeCheckoutSessionId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "cs_...: the payment page, when there was one."
+      },
+      {
+        "name": "StripeInvoiceId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "in_...: the invoice, when there is one."
+      },
+      {
+        "name": "StripeCustomerId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "cus_..."
+      },
+      {
+        "name": "IsLive",
+        "datatype": "boolean",
+        "type": "raw",
+        "nullable": true,
+        "Description": "true: real money (a live key). false: a test payment."
+      },
+      {
+        "name": "Stage",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "The stage that recorded it."
+      },
+      {
+        "name": "AmountRefunded",
+        "datatype": "number",
+        "type": "aggregation",
+        "formula": "=SUMIFS(Refunds!{{Amount}}, Refunds!{{Payment}}, Payments!{{PaymentId}})",
+        "nullable": true,
+        "Description": "What has gone back to the card."
+      },
+      {
+        "name": "RefundableAmount",
+        "datatype": "number",
+        "type": "calculated",
+        "formula": "={{Amount}} - COALESCE({{AmountRefunded}}, 0)",
+        "nullable": true,
+        "Description": "What can still be refunded."
+      }
+    ],
+    "data": []
+  },
+  "Refunds": {
+    "Description": "Refunds, one row each, linked to the payment they give back (never a negative payment). Written by the server, whether the app or Stripe's dashboard made the refund.",
+    "schema": [
+      {
+        "name": "RefundId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": false,
+        "Description": "Stripe's refund id (re_...)."
+      },
+      {
+        "name": "Name",
+        "datatype": "string",
+        "type": "calculated",
+        "formula": "={{Reason}}",
+        "nullable": true,
+        "Description": "Why, when given."
+      },
+      {
+        "name": "Payment",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "Payments",
+        "nullable": true,
+        "Description": "The payment given back."
+      },
+      {
+        "name": "Amount",
+        "datatype": "number",
+        "type": "raw",
+        "nullable": true,
+        "Description": "What went back, in the currency's major unit."
+      },
+      {
+        "name": "Currency",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "Three letters, lower case."
+      },
+      {
+        "name": "Status",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "Stripe's: pending, succeeded, failed, canceled."
+      },
+      {
+        "name": "Reason",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "Why, when given."
+      },
+      {
+        "name": "RefundedAt",
+        "datatype": "datetime",
+        "type": "raw",
+        "nullable": true,
+        "Description": "When the refund was made."
+      },
+      {
+        "name": "IsLive",
+        "datatype": "boolean",
+        "type": "raw",
+        "nullable": true,
+        "Description": "true: real money."
+      },
+      {
+        "name": "Stage",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "The stage that recorded it."
+      }
+    ],
+    "data": []
+  }
+}

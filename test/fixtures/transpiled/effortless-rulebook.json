@@ -1,0 +1,141 @@
+{
+  "Name": "Retreat",
+  "Description": "A retreat",
+  "Participants": {
+    "Description": "People",
+    "schema": [
+      { "name": "ParticipantId", "datatype": "string", "type": "raw", "nullable": false },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{FullName}}" },
+      { "name": "FullName", "datatype": "string", "type": "raw" },
+      { "name": "Email", "datatype": "string", "type": "raw" },
+      { "name": "StripeCustomerId", "datatype": "string", "type": "raw", "nullable": true, "Description": "The person at Stripe (cus_...), made the first time they pay. Written by the server only." },
+      { "name": "StripePaymentMethodId", "datatype": "string", "type": "raw", "nullable": true, "Description": "The card they chose to save on Stripe's page (pm_...), or empty. The card number never reaches the app." },
+      { "name": "PaymentMethodLabel", "datatype": "string", "type": "raw", "nullable": true, "Description": "The saved card as people read it: \"Visa ending 4242\"." }
+    ],
+    "data": [
+      { "ParticipantId": "p1", "FullName": "Ann", "Email": "ann@x.test" }
+    ]
+  },
+  "Registrations": {
+    "Description": "Registrations",
+    "schema": [
+      { "name": "RegistrationId", "datatype": "string", "type": "raw", "nullable": false },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{Title}}" },
+      { "name": "Participant", "datatype": "string", "type": "relationship", "RelatedTo": "Participants" },
+      { "name": "Title", "datatype": "string", "type": "raw" },
+      { "name": "Fee", "datatype": "number", "type": "raw" },
+      { "name": "AmountPaid", "datatype": "number", "type": "aggregation", "formula": "=SUMIFS(Payments!{{Amount}}, Payments!{{Registration}}, Registrations!{{RegistrationId}})" },
+      { "name": "AmountToPay", "datatype": "number", "type": "calculated", "formula": "={{Fee}} - COALESCE({{AmountPaid}}, 0)" }
+    ],
+    "data": [
+      { "RegistrationId": "r1", "Participant": "p1", "Title": "Ann at the retreat", "Fee": 120 }
+    ]
+  },
+  "Products": {
+    "Description": "What is sold from the catalog. Synced to Stripe on every server start: the rulebook wins, a change made in Stripe is put back.",
+    "schema": [
+      { "name": "ProductId", "datatype": "string", "type": "raw", "nullable": false, "Description": "Stable id: Stripe's product is made from it. Never change it once sold." },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{Title}}", "nullable": true, "Description": "The product's title." },
+      { "name": "Title", "datatype": "string", "type": "raw", "nullable": true, "Description": "What the buyer sees on Stripe's page and the receipt." },
+      { "name": "Description", "datatype": "string", "type": "raw", "nullable": true, "Description": "One or two sentences under the title on Stripe's page." },
+      { "name": "IsActive", "datatype": "boolean", "type": "raw", "nullable": true, "Description": "false: no longer sold (archived at Stripe). Existing subscriptions keep running." }
+    ],
+    "data": [
+      { "ProductId": "gold", "Title": "Gold membership", "IsActive": true }
+    ]
+  },
+  "ProductPrices": {
+    "Description": "The prices a product is sold at. A price is sold by its id. A changed amount, currency or interval becomes a new price at Stripe; subscriptions keep the price they started on.",
+    "schema": [
+      { "name": "ProductPriceId", "datatype": "string", "type": "raw", "nullable": false, "Description": "Stable id: the app sells this price by it (Stripe lookup key). Never change it once sold." },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{Title}}", "nullable": true, "Description": "The price as people read it." },
+      { "name": "Product", "datatype": "string", "type": "relationship", "RelatedTo": "Products", "nullable": true, "Description": "The product this is a price of." },
+      { "name": "Title", "datatype": "string", "type": "raw", "nullable": true, "Description": "How this price is called (Monthly, Early bird). Optional." },
+      { "name": "Amount", "datatype": "number", "type": "raw", "nullable": true, "Description": "In the currency's major unit: 49.00 is forty-nine dollars." },
+      { "name": "Currency", "datatype": "string", "type": "raw", "nullable": true, "Description": "Three letters, lower case: usd, eur." },
+      { "name": "Interval", "datatype": "string", "type": "raw", "nullable": true, "Description": "Blank for a one-off payment; day, week, month or year for a subscription." },
+      { "name": "IntervalCount", "datatype": "integer", "type": "raw", "nullable": true, "Description": "Every how many intervals (3 with month: quarterly). Blank is 1." },
+      { "name": "IsActive", "datatype": "boolean", "type": "raw", "nullable": true, "Description": "false: no longer sold (archived at Stripe). Existing subscriptions keep it." }
+    ],
+    "data": [
+      { "ProductPriceId": "gold-monthly", "Product": "gold", "Title": "Monthly", "Amount": 49, "Currency": "usd", "Interval": "month", "IsActive": true },
+      { "ProductPriceId": "day", "Product": "gold", "Title": "Day", "Amount": 15, "Currency": "usd", "Interval": null, "IsActive": true }
+    ]
+  },
+  "Payments": {
+    "Description": "Payments Stripe reported, one row each, written by the server (Stripe's page, a saved card, a subscription's invoice). Do not edit: the editor's \"Save changes\" must not be used on this table.",
+    "schema": [
+      { "name": "PaymentId", "datatype": "string", "type": "raw", "nullable": false, "Description": "pay-<Stripe id>: made from Stripe's id, so the same payment is never written twice." },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{Description}}", "nullable": true, "Description": "What was paid for." },
+      { "name": "Registration", "datatype": "string", "type": "relationship", "RelatedTo": "Registrations", "nullable": true, "Description": "The Registration this paid for." },
+      { "name": "Participant", "datatype": "string", "type": "relationship", "RelatedTo": "Participants", "nullable": true, "Description": "Who paid, when they were signed in. Empty for a guest." },
+      { "name": "ProductPrice", "datatype": "string", "type": "relationship", "RelatedTo": "ProductPrices", "nullable": true, "Description": "The catalog price bought, when it was one." },
+      { "name": "Subscription", "datatype": "string", "type": "relationship", "RelatedTo": "Subscriptions", "nullable": true, "Description": "The subscription this paid a period of." },
+      { "name": "Description", "datatype": "string", "type": "raw", "nullable": true, "Description": "What was paid for, as on Stripe's page." },
+      { "name": "Amount", "datatype": "number", "type": "raw", "nullable": true, "Description": "What came in, in the currency's major unit." },
+      { "name": "Currency", "datatype": "string", "type": "raw", "nullable": true, "Description": "Three letters, lower case." },
+      { "name": "Quantity", "datatype": "integer", "type": "raw", "nullable": true, "Description": "How many of the price, for a catalog purchase." },
+      { "name": "BuyerEmail", "datatype": "string", "type": "raw", "nullable": true, "Description": "The email the buyer gave Stripe." },
+      { "name": "PaidAt", "datatype": "datetime", "type": "raw", "nullable": true, "Description": "When Stripe took the money." },
+      { "name": "StripePaymentIntentId", "datatype": "string", "type": "raw", "nullable": true, "Description": "pi_...: what a refund goes back through." },
+      { "name": "StripeCheckoutSessionId", "datatype": "string", "type": "raw", "nullable": true, "Description": "cs_...: the payment page, when there was one." },
+      { "name": "StripeInvoiceId", "datatype": "string", "type": "raw", "nullable": true, "Description": "in_...: the invoice, when there is one." },
+      { "name": "StripeCustomerId", "datatype": "string", "type": "raw", "nullable": true, "Description": "cus_..." },
+      { "name": "IsLive", "datatype": "boolean", "type": "raw", "nullable": true, "Description": "true: real money (a live key). false: a test payment." },
+      { "name": "Stage", "datatype": "string", "type": "raw", "nullable": true, "Description": "The stage that recorded it." },
+      { "name": "AmountRefunded", "datatype": "number", "type": "aggregation", "formula": "=SUMIFS(Refunds!{{Amount}}, Refunds!{{Payment}}, Payments!{{PaymentId}})", "nullable": true, "Description": "What has gone back to the card." },
+      { "name": "RefundableAmount", "datatype": "number", "type": "calculated", "formula": "={{Amount}} - COALESCE({{AmountRefunded}}, 0)", "nullable": true, "Description": "What can still be refunded." }
+    ],
+    "data": []
+  },
+  "Refunds": {
+    "Description": "Refunds, one row each, linked to the payment they give back (never a negative payment). Written by the server, whether the app or Stripe's dashboard made the refund.",
+    "schema": [
+      { "name": "RefundId", "datatype": "string", "type": "raw", "nullable": false, "Description": "Stripe's refund id (re_...)." },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{Reason}}", "nullable": true, "Description": "Why, when given." },
+      { "name": "Payment", "datatype": "string", "type": "relationship", "RelatedTo": "Payments", "nullable": true, "Description": "The payment given back." },
+      { "name": "Amount", "datatype": "number", "type": "raw", "nullable": true, "Description": "What went back, in the currency's major unit." },
+      { "name": "Currency", "datatype": "string", "type": "raw", "nullable": true, "Description": "Three letters, lower case." },
+      { "name": "Status", "datatype": "string", "type": "raw", "nullable": true, "Description": "Stripe's: pending, succeeded, failed, canceled." },
+      { "name": "Reason", "datatype": "string", "type": "raw", "nullable": true, "Description": "Why, when given." },
+      { "name": "RefundedAt", "datatype": "datetime", "type": "raw", "nullable": true, "Description": "When the refund was made." },
+      { "name": "IsLive", "datatype": "boolean", "type": "raw", "nullable": true, "Description": "true: real money." },
+      { "name": "Stage", "datatype": "string", "type": "raw", "nullable": true, "Description": "The stage that recorded it." }
+    ],
+    "data": []
+  },
+  "Subscriptions": {
+    "Description": "Subscriptions as Stripe reports them, one row each. Whether someone has one running is IsActive. Written by the server only.",
+    "schema": [
+      { "name": "SubscriptionId", "datatype": "string", "type": "raw", "nullable": false, "Description": "Stripe's subscription id (sub_...)." },
+      { "name": "Name", "datatype": "string", "type": "calculated", "formula": "={{Status}}", "nullable": true, "Description": "Its state." },
+      { "name": "Participant", "datatype": "string", "type": "relationship", "RelatedTo": "Participants", "nullable": true, "Description": "Who paid, when they were signed in. Empty for a guest." },
+      { "name": "ProductPrice", "datatype": "string", "type": "relationship", "RelatedTo": "ProductPrices", "nullable": true, "Description": "The catalog price bought, when it was one." },
+      { "name": "Status", "datatype": "string", "type": "raw", "nullable": true, "Description": "Stripe's: active, trialing, past_due, unpaid, canceled, incomplete, incomplete_expired, paused." },
+      { "name": "Quantity", "datatype": "integer", "type": "raw", "nullable": true, "Description": "How many." },
+      { "name": "BuyerEmail", "datatype": "string", "type": "raw", "nullable": true, "Description": "The email the buyer gave Stripe." },
+      { "name": "CurrentPeriodEnd", "datatype": "datetime", "type": "raw", "nullable": true, "Description": "Paid up to." },
+      { "name": "CancelAtPeriodEnd", "datatype": "boolean", "type": "raw", "nullable": true, "Description": "true: ends at CurrentPeriodEnd, not renewed." },
+      { "name": "StartedAt", "datatype": "datetime", "type": "raw", "nullable": true, "Description": "When it began." },
+      { "name": "EndedAt", "datatype": "datetime", "type": "raw", "nullable": true, "Description": "When it ended, if it has." },
+      { "name": "StripeCustomerId", "datatype": "string", "type": "raw", "nullable": true, "Description": "cus_..." },
+      { "name": "IsLive", "datatype": "boolean", "type": "raw", "nullable": true, "Description": "true: real money." },
+      { "name": "Stage", "datatype": "string", "type": "raw", "nullable": true, "Description": "The stage that recorded it." },
+      { "name": "IsActive", "datatype": "boolean", "type": "calculated", "formula": "=OR({{Status}} = \"active\", {{Status}} = \"trialing\")", "nullable": true, "Description": "Running and paid: what unlocks what it is for." }
+    ],
+    "data": []
+  },
+  "ERBCustomizations": {
+    "Description": "SQL the rulebook's field model cannot express, carried with the rulebook to Dev and to every published stage (update-effortless-schema.sql). A row named for a lettered file is that file's SQL.",
+    "schema": [
+      { "name": "ERBCustomizationId", "datatype": "string", "type": "raw", "nullable": false, "Description": "Stable id of the customization." },
+      { "name": "Name", "datatype": "string", "type": "raw", "nullable": false, "Description": "The file it becomes (02b-customize-functions.sql, 04b-customize-policies.sql, ...) or the object an override replaces." },
+      { "name": "CustomizationType", "datatype": "string", "type": "raw", "nullable": true, "Description": "FunctionOverride or SchemaOverride for an override; anything for a named file." },
+      { "name": "SQLCode", "datatype": "string", "type": "raw", "nullable": true, "Description": "The SQL." },
+      { "name": "SQLTarget", "datatype": "string", "type": "raw", "nullable": true, "Description": "Empty or Postgres." }
+    ],
+    "data": [
+      { "ERBCustomizationId": "02b-customize-functions", "Name": "02b-customize-functions.sql", "CustomizationType": "Custom", "SQLCode": "-- >>> effortless-stripe (02b-customize-functions.sql; written by server/stripe/scripts/install.mjs: re-run it, never edit here)\n-- effortless-stripe: the seed's own bookkeeping, in a schema of its own (schema \"stripe\"). Becomes the seed's\n-- block in the project's ERBCustomizations row \"02b-customize-functions.sql\": Dev runs it after every rebuild and\n-- every published stage on every publish, as the database owner. Idempotent.\n--\n-- Nothing secret is kept here (no key, no card, no personal data): which Stripe events were handled, where the\n-- pull feed has read to, and the last catalog sync's report. No request role reads it: the tables are the owner's,\n-- and the server reaches them only through the functions below, which refuse to run inside a signed-in request\n-- (app.jwt set, or the sign-in seed's ml_app role), so a person's query through the generated API cannot reach them.\n--\n-- The ledger belongs to the payments table it records into: when a rebuild makes that table anew (Dev does, and\n-- its rows are gone), the ledger and the cursor start over, so the pull feed records the payments again.\n\nCREATE SCHEMA IF NOT EXISTS stripe;\nREVOKE ALL ON SCHEMA stripe FROM PUBLIC;\nGRANT USAGE ON SCHEMA stripe TO PUBLIC;\n\nCREATE TABLE IF NOT EXISTS stripe.events (\n  event_id   text PRIMARY KEY,\n  type       text NOT NULL,\n  created    bigint NOT NULL,\n  outcome    text NOT NULL,\n  handled_at timestamptz NOT NULL DEFAULT now()\n);\nCREATE TABLE IF NOT EXISTS stripe.state (\n  name  text PRIMARY KEY,\n  value jsonb NOT NULL,\n  at    timestamptz NOT NULL DEFAULT now()\n);\nREVOKE ALL ON ALL TABLES IN SCHEMA stripe FROM PUBLIC;\n\n-- Refuses a signed-in request: these are the server's, never a person's.\nCREATE OR REPLACE FUNCTION stripe.server_only() RETURNS void\nLANGUAGE plpgsql STABLE AS $f$\nBEGIN\n  IF coalesce(current_setting('app.jwt', true), '') <> '' OR current_setting('role') = 'ml_app' THEN\n    RAISE EXCEPTION 'stripe: the seed''s bookkeeping is the server''s, not a signed-in request''s' USING ERRCODE = '42501';\n  END IF;\nEND $f$;\n\n-- Starts a run of the feed or the doorbell: the ledger is for this payments table, or it starts over.\n-- Returns true when it started over.\nCREATE OR REPLACE FUNCTION stripe.begin(payments_table text) RETURNS boolean\nLANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, stripe AS $f$\nDECLARE want jsonb; had jsonb;\nBEGIN\n  PERFORM stripe.server_only();\n  want := to_jsonb(coalesce(to_regclass('public.' || quote_ident(payments_table))::oid::text, 'none'));\n  SELECT value INTO had FROM stripe.state WHERE name = 'epoch';\n  IF had IS NOT DISTINCT FROM want THEN RETURN false; END IF;\n  DELETE FROM stripe.events;\n  DELETE FROM stripe.state WHERE name IN ('cursor', 'epoch');\n  INSERT INTO stripe.state (name, value) VALUES ('epoch', want);\n  RETURN had IS NOT NULL;\nEND $f$;\n\nCREATE OR REPLACE FUNCTION stripe.handled(event_id text) RETURNS boolean\nLANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, stripe AS $f$\nBEGIN\n  PERFORM stripe.server_only();\n  RETURN EXISTS (SELECT 1 FROM stripe.events e WHERE e.event_id = handled.event_id);\nEND $f$;\n\nCREATE OR REPLACE FUNCTION stripe.mark(event_id text, type text, created bigint, outcome text) RETURNS boolean\nLANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, stripe AS $f$\nBEGIN\n  PERFORM stripe.server_only();\n  INSERT INTO stripe.events (event_id, type, created, outcome) VALUES (mark.event_id, mark.type, mark.created, mark.outcome)\n  ON CONFLICT ON CONSTRAINT events_pkey DO NOTHING;\n  RETURN FOUND;\nEND $f$;\n\nCREATE OR REPLACE FUNCTION stripe.get(name text) RETURNS jsonb\nLANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, stripe AS $f$\nBEGIN\n  PERFORM stripe.server_only();\n  RETURN (SELECT s.value FROM stripe.state s WHERE s.name = get.name);\nEND $f$;\n\nCREATE OR REPLACE FUNCTION stripe.put(name text, value jsonb) RETURNS void\nLANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, stripe AS $f$\nBEGIN\n  PERFORM stripe.server_only();\n  IF put.name = 'epoch' THEN RAISE EXCEPTION 'stripe: the epoch is stripe.begin''s'; END IF;\n  INSERT INTO stripe.state (name, value, at) VALUES (put.name, put.value, now())\n  ON CONFLICT ON CONSTRAINT state_pkey DO UPDATE SET value = EXCLUDED.value, at = now();\nEND $f$;\n\n-- The newest handled events, for the owner page.\nCREATE OR REPLACE FUNCTION stripe.recent(n integer DEFAULT 50)\nRETURNS TABLE (event_id text, type text, created bigint, outcome text, handled_at timestamptz)\nLANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, stripe AS $f$\nBEGIN\n  PERFORM stripe.server_only();\n  RETURN QUERY SELECT e.event_id, e.type, e.created, e.outcome, e.handled_at FROM stripe.events e ORDER BY e.handled_at DESC, e.created DESC LIMIT least(n, 500);\nEND $f$;\n\nREVOKE ALL ON ALL FUNCTIONS IN SCHEMA stripe FROM PUBLIC;\nGRANT EXECUTE ON FUNCTION stripe.server_only(), stripe.begin(text), stripe.handled(text), stripe.mark(text, text, bigint, text),\n  stripe.get(text), stripe.put(text, jsonb), stripe.recent(integer) TO PUBLIC;\n-- <<< effortless-stripe\n", "SQLTarget": "Postgres" }
+    ]
+  }
+}

@@ -42,11 +42,19 @@ export function stripeFeed(ctx, { every = EVERY_MS, now = () => Date.now() } = {
     return { asked: true, ...last };
   };
 
+  const run = () => once().catch((e) => { ctx.log.error?.(`stripe feed: ${e.message}`); last = { at: new Date(now()).toISOString(), error: e.message }; return { asked: true, error: e.message }; });
+  let next = null;
+  /**
+   * Never two at once. A poll asked for while one runs is run once more right after it (all such callers share
+   * that one): the running one may have listed Stripe's events before the payment the caller knows of existed.
+   */
   const poll = () => {
-    // Never two at once: a slow poll is not overtaken by the next.
-    running ??= once().catch((e) => { ctx.log.error?.(`stripe feed: ${e.message}`); last = { at: new Date(now()).toISOString(), error: e.message }; return { asked: true, error: e.message }; })
-      .finally(() => { running = null; });
-    return running;
+    if (!running) {
+      running = run().finally(() => { running = null; });
+      return running;
+    }
+    next ??= running.then(() => { next = null; return poll(); });
+    return next;
   };
 
   return {

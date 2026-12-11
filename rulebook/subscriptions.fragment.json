@@ -1,0 +1,118 @@
+{
+  "_comment": "Made by scripts/fragments.mjs for an example mapping (Participants pay for Registrations); install.mjs writes the same tables named for the project's own mapping.",
+  "Subscriptions": {
+    "Description": "Subscriptions as Stripe reports them, one row each. Whether someone has one running is IsActive. Written by the server only.",
+    "schema": [
+      {
+        "name": "SubscriptionId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": false,
+        "Description": "Stripe's subscription id (sub_...)."
+      },
+      {
+        "name": "Name",
+        "datatype": "string",
+        "type": "calculated",
+        "formula": "={{Status}}",
+        "nullable": true,
+        "Description": "Its state."
+      },
+      {
+        "name": "Participant",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "Participants",
+        "nullable": true,
+        "Description": "Who paid, when they were signed in. Empty for a guest."
+      },
+      {
+        "name": "ProductPrice",
+        "datatype": "string",
+        "type": "relationship",
+        "RelatedTo": "ProductPrices",
+        "nullable": true,
+        "Description": "The catalog price bought, when it was one."
+      },
+      {
+        "name": "Status",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "Stripe's: active, trialing, past_due, unpaid, canceled, incomplete, incomplete_expired, paused."
+      },
+      {
+        "name": "Quantity",
+        "datatype": "integer",
+        "type": "raw",
+        "nullable": true,
+        "Description": "How many."
+      },
+      {
+        "name": "BuyerEmail",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "The email the buyer gave Stripe."
+      },
+      {
+        "name": "CurrentPeriodEnd",
+        "datatype": "datetime",
+        "type": "raw",
+        "nullable": true,
+        "Description": "Paid up to."
+      },
+      {
+        "name": "CancelAtPeriodEnd",
+        "datatype": "boolean",
+        "type": "raw",
+        "nullable": true,
+        "Description": "true: ends at CurrentPeriodEnd, not renewed."
+      },
+      {
+        "name": "StartedAt",
+        "datatype": "datetime",
+        "type": "raw",
+        "nullable": true,
+        "Description": "When it began."
+      },
+      {
+        "name": "EndedAt",
+        "datatype": "datetime",
+        "type": "raw",
+        "nullable": true,
+        "Description": "When it ended, if it has."
+      },
+      {
+        "name": "StripeCustomerId",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "cus_..."
+      },
+      {
+        "name": "IsLive",
+        "datatype": "boolean",
+        "type": "raw",
+        "nullable": true,
+        "Description": "true: real money."
+      },
+      {
+        "name": "Stage",
+        "datatype": "string",
+        "type": "raw",
+        "nullable": true,
+        "Description": "The stage that recorded it."
+      },
+      {
+        "name": "IsActive",
+        "datatype": "boolean",
+        "type": "calculated",
+        "formula": "=OR({{Status}} = \"active\", {{Status}} = \"trialing\")",
+        "nullable": true,
+        "Description": "Running and paid: what unlocks what it is for."
+      }
+    ],
+    "data": []
+  }
+}
