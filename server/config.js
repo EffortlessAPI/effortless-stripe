@@ -19,8 +19,12 @@ const NAME_SETTINGS = ['payTable', 'payAmountField', 'payDescriptionField', 'pro
 // A question the CLI has not answered still reads as its token: the key between two dollar signs.
 export const unanswered = (v) => typeof v === 'string' && /\$[A-Za-z][A-Za-z0-9-]*\$/.test(v);
 
+// A yes/no setting is a choice of true / false: the platform's seed registry has no boolean type.
+export const isYesNo = (setting) => setting.valueType === 'choice' && Array.isArray(setting.choices)
+  && setting.choices.length === 2 && setting.choices.includes('true') && setting.choices.includes('false');
+
 const coerce = (setting, v) => {
-  if (setting.valueType === 'boolean') {
+  if (isYesNo(setting)) {
     if (typeof v === 'boolean') return v;
     const s = String(v ?? '').trim().toLowerCase();
     if (['true', 'yes', '1', 'on'].includes(s)) return true;

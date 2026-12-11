@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-11)
+
+Guest checkout, Collect tax and Saved cards are a choice of true / false: the platform's seed registry has no
+boolean type and refused the seed. Same values, nothing for a project to do. check-seed now checks every setting's
+type against the registry's list.
+
 ## 0.1.0 (2026-12-11)
 
 The first version.

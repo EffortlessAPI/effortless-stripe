@@ -7,6 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// The value types www's seed registry takes (www-rulebook-server/src/services/seeds/registry.js VALUE_TYPES):
+// any other is refused when the seed is registered. A yes/no is a choice of true / false.
+const VALUE_TYPES = ['text', 'url', 'choice', 'choice_multi', 'secret', 'number', 'list', 'map'];
+
 export function checkSeed(dir) {
   const problems = [];
   const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
@@ -28,6 +32,8 @@ export function checkSeed(dir) {
     if (!('default' in r)) problems.push(`replacements.${r.key}: no default (every setting needs one, "" included)`);
     if (!('example' in r)) problems.push(`replacements.${r.key}: no example`);
     if (r.when && !['install', 'any time'].includes(r.when)) problems.push(`replacements.${r.key}: when is "install" or "any time"`);
+    if (r.valueType && !VALUE_TYPES.includes(r.valueType)) problems.push(`replacements.${r.key}: valueType "${r.valueType}" is not one of ${VALUE_TYPES.join(', ')}`);
+    if (['choice', 'choice_multi'].includes(r.valueType) && !(Array.isArray(r.choices) && r.choices.length)) problems.push(`replacements.${r.key}: a ${r.valueType} needs its choices`);
   }
 
   // Every config key is a declared setting, and every setting is in the config as its $token$.

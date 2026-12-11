@@ -1,6 +1,6 @@
 {
   "name": "effortless-stripe",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Effortless seed: Stripe payments in a project's own server, on the owner's own Stripe account. The rulebook says what is sold and what it costs; the app's own tables say what was paid.",
