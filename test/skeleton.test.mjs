@@ -26,7 +26,7 @@ test('config: the defaults, then the answers; the sign-in seed fills the people 
   assert.equal(both.signInSeed, true);
 
   // A question the CLI never answered still reads $key$: the default stands.
-  assert.equal(config({ paymentsTable: '$paymentsTable$' }).paymentsTable, 'Payments');
+  assert.equal(config({ paymentsTable: ['', 'paymentsTable', ''].join('$') }).paymentsTable, 'Payments');
   // The sign-in seed's own defaults when its answers are unanswered tokens.
   assert.equal(config({}, { signIn: { usersTable: '$usersTable$' } }).peopleTable, 'AppUsers');
 });

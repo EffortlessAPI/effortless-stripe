@@ -215,6 +215,13 @@ Rule: fix the platform, one implementation of each piece. Each piece ships with 
 - Why it matters now: a new Production starts behind an access code (when the project has no sign-in seed), and
   Stripe's POST gets a 401. Projects with the sign-in seed (Threefold) are not gated by the platform.
 
+*(As built, step 8: the manifest declares `platform.secrets` (both keys, live and test patterns),
+`platform.liveStages: ["production"]` and `platform.publicPaths: ["/api/stripe/notify"]`. Known limit: the platform
+reads `liveStages` from the manifest, the server from the project's `liveStages` setting; a project that makes Beta
+live would have Beta's Secrets page ask for a test key. The setting's description says to keep it at production.
+On a stage behind the access code without the sign-in seed, the account check warns when `PW_PUBLIC_PATHS` is
+missing or leaves out the doorbell: payments still arrive through the feed.)*
+
 ### P3. A stage knows its own public address
 
 - Every process gets `PW_PUBLIC_URL`: a stage's primary address (its custom domain once live, else its own

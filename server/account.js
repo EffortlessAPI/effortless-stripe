@@ -9,6 +9,7 @@
 //     (limit=1). A write is probed with something that cannot change anything (an update of an object that does
 //     not exist, or a create without its required fields): a 403 means the permission is missing, anything else
 //     means the key may make the call.
+import { NOTIFY_PATH } from './endpoint.js';
 import { feesFor } from './fees.js';
 
 const PROBES = [
@@ -57,6 +58,22 @@ const recurringIn = async (ctx) => {
   try { return (await ctx.db.system(`SELECT bool_or(nullif(trim(coalesce(interval, '')), '') IS NOT NULL) AS r FROM public."${ctx.n.pricesView}"`)).rows[0].r === true; } catch { return false; }
 };
 
+/**
+ * A published stage without the sign-in seed sits behind the platform's access code. The platform lets through the
+ * paths it names in PW_PUBLIC_PATHS (from the manifest's platform.publicPaths); Stripe's doorbell must be one of them.
+ * Unknown (an older platform, no PW_PUBLIC_PATHS) or left out: the doorbell is refused, and the pull feed alone
+ * records payments, every 5 minutes. Not a refusal: payments still work.
+ */
+export function doorbellGate(ctx) {
+  const env = ctx.env || {};
+  if (ctx.stage === 'dev' || ctx.signedIn || !env.PW_ACCESS_CODE) return null;
+  const open = env.PW_PUBLIC_PATHS;
+  if (open == null) return 'This stage is behind an access code and the platform does not say which paths stay open, so Stripe\'s doorbell may be refused. Payments are still recorded by the feed, within 5 minutes.';
+  const paths = String(open).split(',').map((x) => x.trim()).filter(Boolean);
+  if (paths.some((x) => { const b = x.replace(/\/+$/, ''); return NOTIFY_PATH === b || NOTIFY_PATH.startsWith(`${b}/`); })) return null;
+  return `This stage is behind an access code that does not let ${NOTIFY_PATH} through (PW_PUBLIC_PATHS is "${open}"), so Stripe's doorbell is refused. Payments are still recorded by the feed, within 5 minutes. The seed's manifest asks for it (platform.publicPaths): re-add the seed or ask support.`;
+}
+
 /** The whole check. `warnings` and `refusals` are sentences for the owner; `refusals` stop a publish. */
 export async function accountCheck(ctx, { recurring: knownRecurring } = {}) {
   const out = { stage: ctx.stage, mode: ctx.keys.want, restrictedKey: ctx.keys.restricted, keys: ctx.keys.problems, warnings: [], refusals: [...ctx.keys.problems] };
@@ -71,6 +88,8 @@ export async function accountCheck(ctx, { recurring: knownRecurring } = {}) {
     return out;
   }
   const a = acct.value;
+  const gate = doorbellGate(ctx);
+  if (gate) out.warnings.push(gate);
   out.account = {
     id: a.id, name: a.settings?.dashboard?.display_name || a.business_profile?.name || null, country: a.country, currency: a.default_currency,
     chargesEnabled: a.charges_enabled !== false, detailsSubmitted: a.details_submitted !== false, payoutsEnabled: a.payouts_enabled !== false,

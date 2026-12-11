@@ -16,7 +16,7 @@ const RULEBOOK_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const NAME_SETTINGS = ['payTable', 'payAmountField', 'payDescriptionField', 'productsTable', 'pricesTable',
   'peopleTable', 'peopleKeyField', 'peopleEmailField', 'paymentsTable', 'refundsTable', 'subscriptionsTable'];
 
-// A question the CLI has not answered still reads "$payTable$".
+// A question the CLI has not answered still reads as its token: the key between two dollar signs.
 export const unanswered = (v) => typeof v === 'string' && /\$[A-Za-z][A-Za-z0-9-]*\$/.test(v);
 
 const coerce = (setting, v) => {

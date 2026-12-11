@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pgAvailable, config, configDir, ROOT } from './helpers.mjs';
 import { stubStripe } from './stub-stripe.mjs';
 import { projectDb, projectServer, ROW_CONFIG } from './project.mjs';
-import { accountCheck } from '../server/account.js';
+import { accountCheck, doorbellGate } from '../server/account.js';
 import { readKeys } from '../server/keys.js';
 import { physical } from '../server/names.js';
 import { stripeClient } from '../server/stripe-api.js';
@@ -138,4 +138,16 @@ test('the doctor: what is wired and what is not, each with the fix; the account 
     assert.deepEqual(failing, ['rulebook'], JSON.stringify(wired.checks, null, 1));
     assert.match(wired.checks.find((c) => c.id === 'account').says, /Stripe account Stub Shop \(US, USD\): can take payments/);
   } finally { await s.close(); }
+});
+
+test('the access-code gate: Stripe\'s doorbell must be among PW_PUBLIC_PATHS on a gated stage; Dev and the sign-in seed have no gate', () => {
+  const at = (stage, env, signedIn = false) => doorbellGate({ stage, signedIn, env });
+  assert.equal(at('dev', { PW_ACCESS_CODE: 'x' }), null);
+  assert.equal(at('production', {}), null, 'no access code: nothing in the way');
+  assert.equal(at('production', { PW_ACCESS_CODE: 'x' }, true), null, 'the sign-in seed replaces the gate');
+  assert.equal(at('production', { PW_ACCESS_CODE: 'x', PW_PUBLIC_PATHS: '/api/server/health,/api/stripe/notify' }), null);
+  assert.equal(at('beta', { PW_ACCESS_CODE: 'x', PW_PUBLIC_PATHS: '/api/stripe' }), null, 'a prefix covers it');
+  assert.match(at('beta', { PW_ACCESS_CODE: 'x', PW_PUBLIC_PATHS: '/api/server/health' }), /does not let \/api\/stripe\/notify through.*recorded by the feed/);
+  assert.match(at('beta', { PW_ACCESS_CODE: 'x' }), /does not say which paths stay open/);
+  assert.ok(at('beta', { PW_ACCESS_CODE: 'x', PW_PUBLIC_PATHS: '/api/str' }), 'whole path segments, as the gate matches them');
 });

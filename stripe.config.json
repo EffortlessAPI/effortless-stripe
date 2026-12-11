@@ -1,1 +1,26 @@
-{}
+{
+  "projectName": "$projectName$",
+  "payTable": "$payTable$",
+  "payAmountField": "$payAmountField$",
+  "payDescriptionField": "$payDescriptionField$",
+  "productsTable": "$productsTable$",
+  "pricesTable": "$pricesTable$",
+  "peopleTable": "$peopleTable$",
+  "peopleKeyField": "$peopleKeyField$",
+  "peopleEmailField": "$peopleEmailField$",
+  "paymentsTable": "$paymentsTable$",
+  "refundsTable": "$refundsTable$",
+  "subscriptionsTable": "$subscriptionsTable$",
+  "guestCheckout": "$guestCheckout$",
+  "collectTax": "$collectTax$",
+  "documents": "$documents$",
+  "currency": "$currency$",
+  "liveStages": "$liveStages$",
+  "savedCards": "$savedCards$",
+  "successPath": "$successPath$",
+  "cancelPath": "$cancelPath$",
+  "ownerRole": "$ownerRole$",
+  "brandName": "$brandName$",
+  "editUrl": "$editUrl$",
+  "stripeVersion": "$stripeVersion$"
+}

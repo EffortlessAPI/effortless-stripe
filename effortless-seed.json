@@ -1,80 +1,353 @@
 {
   "seed": {
     "id": "effortless-stripe",
-    "version": "0.1.0"
+    "version": "0.1.0",
+    "displayName": "Payments with Stripe",
+    "tagline": "Take card payments for what a row owes or from a catalog. Test keys everywhere but Production, every payment recorded once, the rulebook stays the source of truth.",
+    "description": "Adds Stripe payments to a project's own server (server/stripe). People pay what a row owes (a registration's AmountToPay, read on the server, never sent by the browser) or buy from a catalog of products and prices kept in the rulebook and synced to Stripe (the rulebook wins; a change made in Stripe is set back). Subscriptions, the customer portal, saved cards, refunds as rows of their own, receipts or invoices, and tax. Every payment Stripe reports is recorded once, from a pull feed and a self-registering webhook that is only a doorbell (the event is read back from Stripe, so there is no signing secret). The owner page shows the account check in words, what Stripe charges with its sources, payments, refunds, subscriptions, customers and disputes. With the sign-in seed, buyers are its people and the owner is its admin. No SDK, no runtime dependency.",
+    "kind": "child",
+    "category": "payments",
+    "stack": "Stripe REST (pinned version), Checkout embedded and hosted, Postgres, Express, Web components",
+    "requiresInput": "Two keys from Stripe in each stage's Secrets, typed by the owner. What is sold (the agent finds it in the rulebook).",
+    "mountPath": "server/stripe",
+    "requires": null,
+    "sortOrder": 250,
+    "price": "free"
   },
+  "provides": [
+    "payments"
+  ],
+  "platform": {
+    "secrets": [
+      {
+        "name": "STRIPE_SECRET_KEY",
+        "says": "Stripe > Developers > API keys: the secret key, or a restricted key (safer; the seed's owner page lists the permissions it needs). Test keys on every stage but Production.",
+        "pattern": {
+          "live": "^(sk|rk)_live_",
+          "test": "^(sk|rk)_test_"
+        }
+      },
+      {
+        "name": "STRIPE_PUBLISHABLE_KEY",
+        "says": "Stripe > Developers > API keys: the publishable key, of the same account and mode as the secret key.",
+        "pattern": {
+          "live": "^pk_live_",
+          "test": "^pk_test_"
+        }
+      }
+    ],
+    "liveStages": [
+      "production"
+    ],
+    "publicPaths": [
+      "/api/stripe/notify"
+    ],
+    "env": {
+      "STRIPE_SECRET_KEY": "The stage's Stripe secret or restricted key. Secret: the stage's Secrets only.",
+      "STRIPE_PUBLISHABLE_KEY": "The stage's publishable key. Public, but kept with the secret one so the pair matches.",
+      "PW_PUBLIC_URL": "The stage's own address: where Stripe sends buyers back and where the doorbell is registered. Without it, the Host of a real request (never Origin).",
+      "PW_PUBLIC_PATHS": "The paths a stage behind an access code lets through; the doorbell /api/stripe/notify must be one. Without it on a gated stage the feed alone records payments, within 5 minutes."
+    }
+  },
+  "stages": {
+    "dev": "STAGE unset or dev. Test keys only. The pull feed records payments (no webhook needed); the owner page opens to anyone in Dev without the sign-in seed.",
+    "published": "Any other STAGE. Test keys on Beta, live keys on Production (liveStages). A wrong key, a live account that cannot charge, or a catalog that cannot sync refuses to start, naming the stage and what to fix. The server registers its own webhook at the stage's address.",
+    "requiresBeforePublish": [
+      {
+        "check": "keys",
+        "says": "STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY in the stage's Secrets: live keys on Production, test keys elsewhere."
+      },
+      {
+        "check": "account",
+        "says": "On Production, a Stripe account that can take payments (charges enabled), and a key with every permission the seed uses."
+      },
+      {
+        "check": "rows",
+        "says": "The seed's tables and its ERBCustomizations row, current with stripe.config.json (scripts/install.mjs)."
+      },
+      {
+        "check": "sync",
+        "says": "With a catalog: every product and price valid, so the start-time sync succeeds."
+      }
+    ]
+  },
+  "agent": {
+    "integrate": "INTEGRATE.md",
+    "upgrade": "UPGRADE.md",
+    "remove": "REMOVE.md",
+    "map": "node server/stripe/scripts/candidates.mjs",
+    "install": "node server/stripe/scripts/install.mjs",
+    "doctor": "node server/stripe/scripts/doctor.mjs"
+  },
+  "setup": {
+    "path": "/api/stripe/setup",
+    "title": "Payments"
+  },
+  "rulebook": {
+    "addsOnlyWhenUnmapped": [
+      "Products",
+      "ProductPrices"
+    ],
+    "adds": [
+      "Payments",
+      "Refunds",
+      "Subscriptions"
+    ],
+    "syncTables": [
+      "Payments",
+      "Refunds",
+      "Subscriptions"
+    ],
+    "fragments": [
+      "rulebook/payments.fragment.json",
+      "rulebook/subscriptions.fragment.json",
+      "rulebook/catalog.fragment.json"
+    ],
+    "customizations": [
+      "02b-customize-functions.sql"
+    ]
+  },
+  "subSeeds": [],
   "replacements": [
-    { "key": "projectName", "label": "Project name at Stripe", "valueType": "text", "default": "", "example": "threefold-conference-reservations",
-      "when": "install", "affects": "server",
-      "description": "Written on everything the seed makes at Stripe (metadata effortless_project), so one Stripe account can serve several projects and each leaves the others' alone. Blank: the Name in the project's effortless.json." },
-    { "key": "payTable", "label": "Table paid for", "valueType": "text", "default": "", "example": "Registrations",
-      "when": "install", "affects": "rulebook",
-      "description": "The rulebook table whose rows are paid for by an amount (\"pay what this registration owes\"). Blank when the project sells only from a catalog." },
-    { "key": "payAmountField", "label": "Amount to pay", "valueType": "text", "default": "", "example": "AmountToPay",
-      "when": "install", "affects": "rulebook",
-      "description": "The field on the table paid for holding what is due now, in the currency's major unit (dollars, not cents). Usually calculated. Read on the server at checkout, never sent by the browser. Nothing is charged when it is empty or 0." },
-    { "key": "payDescriptionField", "label": "What the payment says", "valueType": "text", "default": "Name", "example": "Title",
-      "when": "any time", "affects": "server",
-      "description": "The field on the table paid for shown on Stripe's payment page and on the receipt." },
-    { "key": "productsTable", "label": "Products table", "valueType": "text", "default": "", "example": "Products",
-      "when": "install", "affects": "rulebook",
-      "description": "The rulebook table of things sold from a catalog (Title, Description, IsActive). Synced to Stripe: the rulebook wins. Blank when nothing is sold from a catalog. The install adds Products only when the project has no such table." },
-    { "key": "pricesTable", "label": "Prices table", "valueType": "text", "default": "", "example": "ProductPrices",
-      "when": "install", "affects": "rulebook",
-      "description": "The rulebook table of prices (Product, Amount, Currency, Interval, IsActive): one-off when Interval is blank, recurring when it is day, week, month or year. Each row is sold by its id. Blank with productsTable." },
-    { "key": "peopleTable", "label": "Table of people", "valueType": "text", "default": "", "example": "Participants",
-      "when": "install", "affects": "rulebook",
-      "description": "Where a signed-in buyer's Stripe customer and saved card are kept (fields StripeCustomerId, StripePaymentMethodId, PaymentMethodLabel, added by the install). Blank: the sign-in seed's table of people (usersTable in ../magic-links/magic-links.config.json)." },
-    { "key": "peopleKeyField", "label": "Person's key", "valueType": "text", "default": "", "example": "ParticipantId",
-      "when": "install", "affects": "rulebook",
-      "description": "The field that identifies a person, matching the session's sub. Blank: the sign-in seed's userKeyField." },
-    { "key": "peopleEmailField", "label": "Person's email", "valueType": "text", "default": "", "example": "Email",
-      "when": "install", "affects": "rulebook",
-      "description": "The person's email, given to Stripe for receipts. Blank: the sign-in seed's emailField." },
-    { "key": "paymentsTable", "label": "Payments table", "valueType": "text", "default": "Payments", "example": "StripePayments",
-      "when": "install", "affects": "rulebook",
-      "description": "The seed's table of payments Stripe reported, one row each, written by the server only. Another name when the project already has a Payments table of its own." },
-    { "key": "refundsTable", "label": "Refunds table", "valueType": "text", "default": "Refunds", "example": "StripeRefunds",
-      "when": "install", "affects": "rulebook",
-      "description": "The seed's table of refunds, one row each, linked to the payment it gives back. A refund is never a negative payment." },
-    { "key": "subscriptionsTable", "label": "Subscriptions table", "valueType": "text", "default": "Subscriptions", "example": "StripeSubscriptions",
-      "when": "install", "affects": "rulebook",
-      "description": "The seed's table of subscriptions (recurring prices), kept as Stripe reports them. Added only when the catalog has a recurring price." },
-    { "key": "guestCheckout", "label": "Guest checkout", "valueType": "boolean", "default": "false", "example": "true",
-      "when": "any time", "affects": "server",
-      "description": "true: someone not signed in may pay (Stripe asks their email). false: paying needs a signed-in person. The app's owner decides." },
-    { "key": "collectTax", "label": "Collect tax", "valueType": "boolean", "default": "false", "example": "true",
-      "when": "any time", "affects": "server",
-      "description": "true: Stripe Tax works out and adds the tax at checkout (Stripe charges for it, and it needs a tax registration in Stripe to charge any)." },
-    { "key": "documents", "label": "Receipts or invoices", "valueType": "text", "default": "receipts", "example": "invoices",
-      "when": "any time", "affects": "server",
-      "description": "receipts: Stripe's receipt for each payment. invoices: a numbered invoice (PDF) for each one-off payment too (Stripe Invoicing, which Stripe charges for). Subscriptions always have invoices." },
-    { "key": "currency", "label": "Currency", "valueType": "text", "default": "", "example": "usd",
-      "when": "any time", "affects": "server",
-      "description": "The currency of the amount paid for a row, three letters. Blank: the Stripe account's default currency. A catalog price carries its own." },
-    { "key": "liveStages", "label": "Stages that take real money", "valueType": "list", "default": "production", "example": "production",
-      "when": "any time", "affects": "server",
-      "description": "The stages that must have live keys (sk_live_ or rk_live_). Every other stage, Dev included, must have test keys. A wrong key refuses to start; it never falls back." },
-    { "key": "savedCards", "label": "Saved cards", "valueType": "boolean", "default": "true", "example": "false",
-      "when": "any time", "affects": "server",
-      "description": "true: a signed-in buyer may save their card on Stripe's page and pay later in one click. Needs a table of people." },
-    { "key": "successPath", "label": "Back after paying", "valueType": "text", "default": "/", "example": "/#/paid",
-      "when": "any time", "affects": "server",
-      "description": "Where Stripe's hosted page sends the buyer after paying, on the app's own address. The seed adds ?stripe_session=... for the app to confirm." },
-    { "key": "cancelPath", "label": "Back without paying", "valueType": "text", "default": "/", "example": "/#/cart",
-      "when": "any time", "affects": "server",
-      "description": "Where Stripe's hosted page sends someone who does not pay." },
-    { "key": "ownerRole", "label": "Owner role", "valueType": "text", "default": "", "example": "office",
-      "when": "any time", "affects": "server",
-      "description": "The role that sees the owner page and refunds. Blank: the sign-in seed's adminRole. Without the sign-in seed the owner page opens in Dev only." },
-    { "key": "brandName", "label": "Name on Stripe's page", "valueType": "text", "default": "", "example": "Threefold Educational Foundation",
-      "when": "any time", "affects": "server",
-      "description": "The business name on Stripe's payment page. Blank: the Stripe account's own." },
-    { "key": "editUrl", "label": "Where to change the catalog", "valueType": "text", "default": "", "example": "https://my.effortlessapi.com/projects/acme",
-      "when": "any time", "affects": "server",
-      "description": "A link written on every product and price the seed makes at Stripe (metadata edit_in), so anyone looking in Stripe's dashboard knows the rulebook is where to change them." },
-    { "key": "stripeVersion", "label": "Stripe API version", "valueType": "text", "default": "2026-03-25.dahlia", "example": "2026-03-25.dahlia",
-      "when": "any time", "affects": "server",
-      "description": "Sent on every call (Stripe-Version), so Stripe changing an account's default version cannot change what the seed reads. Change it only with a seed release that was tested against it." }
+    {
+      "key": "projectName",
+      "label": "Project name at Stripe",
+      "valueType": "text",
+      "default": "",
+      "example": "threefold-conference-reservations",
+      "when": "install",
+      "affects": "server",
+      "description": "Written on everything the seed makes at Stripe (metadata effortless_project), so one Stripe account can serve several projects and each leaves the others' alone. Blank: the Name in the project's effortless.json."
+    },
+    {
+      "key": "payTable",
+      "label": "Table paid for",
+      "valueType": "text",
+      "default": "",
+      "example": "Registrations",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The rulebook table whose rows are paid for by an amount (\"pay what this registration owes\"). Blank when the project sells only from a catalog."
+    },
+    {
+      "key": "payAmountField",
+      "label": "Amount to pay",
+      "valueType": "text",
+      "default": "",
+      "example": "AmountToPay",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The field on the table paid for holding what is due now, in the currency's major unit (dollars, not cents). Usually calculated. Read on the server at checkout, never sent by the browser. Nothing is charged when it is empty or 0."
+    },
+    {
+      "key": "payDescriptionField",
+      "label": "What the payment says",
+      "valueType": "text",
+      "default": "Name",
+      "example": "Title",
+      "when": "any time",
+      "affects": "server",
+      "description": "The field on the table paid for shown on Stripe's payment page and on the receipt."
+    },
+    {
+      "key": "productsTable",
+      "label": "Products table",
+      "valueType": "text",
+      "default": "",
+      "example": "Products",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The rulebook table of things sold from a catalog (Title, Description, IsActive). Synced to Stripe: the rulebook wins. Blank when nothing is sold from a catalog. The install adds Products only when the project has no such table."
+    },
+    {
+      "key": "pricesTable",
+      "label": "Prices table",
+      "valueType": "text",
+      "default": "",
+      "example": "ProductPrices",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The rulebook table of prices (Product, Amount, Currency, Interval, IsActive): one-off when Interval is blank, recurring when it is day, week, month or year. Each row is sold by its id. Blank with productsTable."
+    },
+    {
+      "key": "peopleTable",
+      "label": "Table of people",
+      "valueType": "text",
+      "default": "",
+      "example": "Participants",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "Where a signed-in buyer's Stripe customer and saved card are kept (fields StripeCustomerId, StripePaymentMethodId, PaymentMethodLabel, added by the install). Blank: the sign-in seed's table of people (usersTable in ../magic-links/magic-links.config.json)."
+    },
+    {
+      "key": "peopleKeyField",
+      "label": "Person's key",
+      "valueType": "text",
+      "default": "",
+      "example": "ParticipantId",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The field that identifies a person, matching the session's sub. Blank: the sign-in seed's userKeyField."
+    },
+    {
+      "key": "peopleEmailField",
+      "label": "Person's email",
+      "valueType": "text",
+      "default": "",
+      "example": "Email",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The person's email, given to Stripe for receipts. Blank: the sign-in seed's emailField."
+    },
+    {
+      "key": "paymentsTable",
+      "label": "Payments table",
+      "valueType": "text",
+      "default": "Payments",
+      "example": "StripePayments",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The seed's table of payments Stripe reported, one row each, written by the server only. Another name when the project already has a Payments table of its own."
+    },
+    {
+      "key": "refundsTable",
+      "label": "Refunds table",
+      "valueType": "text",
+      "default": "Refunds",
+      "example": "StripeRefunds",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The seed's table of refunds, one row each, linked to the payment it gives back. A refund is never a negative payment."
+    },
+    {
+      "key": "subscriptionsTable",
+      "label": "Subscriptions table",
+      "valueType": "text",
+      "default": "Subscriptions",
+      "example": "StripeSubscriptions",
+      "when": "install",
+      "affects": "rulebook",
+      "description": "The seed's table of subscriptions (recurring prices), kept as Stripe reports them. Added only when the catalog has a recurring price."
+    },
+    {
+      "key": "guestCheckout",
+      "label": "Guest checkout",
+      "valueType": "boolean",
+      "default": "false",
+      "example": "true",
+      "when": "any time",
+      "affects": "server",
+      "description": "true: someone not signed in may pay (Stripe asks their email). false: paying needs a signed-in person. The app's owner decides."
+    },
+    {
+      "key": "collectTax",
+      "label": "Collect tax",
+      "valueType": "boolean",
+      "default": "false",
+      "example": "true",
+      "when": "any time",
+      "affects": "server",
+      "description": "true: Stripe Tax works out and adds the tax at checkout (Stripe charges for it, and it needs a tax registration in Stripe to charge any)."
+    },
+    {
+      "key": "documents",
+      "label": "Receipts or invoices",
+      "valueType": "text",
+      "default": "receipts",
+      "example": "invoices",
+      "when": "any time",
+      "affects": "server",
+      "description": "receipts: Stripe's receipt for each payment. invoices: a numbered invoice (PDF) for each one-off payment too (Stripe Invoicing, which Stripe charges for). Subscriptions always have invoices."
+    },
+    {
+      "key": "currency",
+      "label": "Currency",
+      "valueType": "text",
+      "default": "",
+      "example": "usd",
+      "when": "any time",
+      "affects": "server",
+      "description": "The currency of the amount paid for a row, three letters. Blank: the Stripe account's default currency. A catalog price carries its own."
+    },
+    {
+      "key": "liveStages",
+      "label": "Stages that take real money",
+      "valueType": "list",
+      "default": "production",
+      "example": "production",
+      "when": "any time",
+      "affects": "server",
+      "description": "The stages that must have live keys (sk_live_ or rk_live_). Every other stage, Dev included, must have test keys. A wrong key refuses to start; it never falls back. The platform's Secrets page and publish check read the manifest's platform.liveStages (production) instead: a stage added here is checked for a test key there, so keep this at production unless support says otherwise."
+    },
+    {
+      "key": "savedCards",
+      "label": "Saved cards",
+      "valueType": "boolean",
+      "default": "true",
+      "example": "false",
+      "when": "any time",
+      "affects": "server",
+      "description": "true: a signed-in buyer may save their card on Stripe's page and pay later in one click. Needs a table of people."
+    },
+    {
+      "key": "successPath",
+      "label": "Back after paying",
+      "valueType": "text",
+      "default": "/",
+      "example": "/#/paid",
+      "when": "any time",
+      "affects": "server",
+      "description": "Where Stripe's hosted page sends the buyer after paying, on the app's own address. The seed adds ?stripe_session=... for the app to confirm."
+    },
+    {
+      "key": "cancelPath",
+      "label": "Back without paying",
+      "valueType": "text",
+      "default": "/",
+      "example": "/#/cart",
+      "when": "any time",
+      "affects": "server",
+      "description": "Where Stripe's hosted page sends someone who does not pay."
+    },
+    {
+      "key": "ownerRole",
+      "label": "Owner role",
+      "valueType": "text",
+      "default": "",
+      "example": "office",
+      "when": "any time",
+      "affects": "server",
+      "description": "The role that sees the owner page and refunds. Blank: the sign-in seed's adminRole. Without the sign-in seed the owner page opens in Dev only."
+    },
+    {
+      "key": "brandName",
+      "label": "Name on Stripe's page",
+      "valueType": "text",
+      "default": "",
+      "example": "Threefold Educational Foundation",
+      "when": "any time",
+      "affects": "server",
+      "description": "The business name on Stripe's payment page. Blank: the Stripe account's own."
+    },
+    {
+      "key": "editUrl",
+      "label": "Where to change the catalog",
+      "valueType": "text",
+      "default": "",
+      "example": "https://my.effortlessapi.com/projects/acme",
+      "when": "any time",
+      "affects": "server",
+      "description": "A link written on every product and price the seed makes at Stripe (metadata edit_in), so anyone looking in Stripe's dashboard knows the rulebook is where to change them."
+    },
+    {
+      "key": "stripeVersion",
+      "label": "Stripe API version",
+      "valueType": "text",
+      "default": "2026-03-25.dahlia",
+      "example": "2026-03-25.dahlia",
+      "when": "any time",
+      "affects": "server",
+      "description": "Sent on every call (Stripe-Version), so Stripe changing an account's default version cannot change what the seed reads. Change it only with a seed release that was tested against it."
+    }
   ]
 }

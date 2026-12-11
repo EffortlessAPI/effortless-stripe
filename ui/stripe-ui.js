@@ -253,7 +253,13 @@ class StripePortal extends HTMLElement {
 // ------------------------------------------------------------------------------------------ <stripe-owner>
 class StripeOwner extends HTMLElement {
   constructor() { super(); this.attachShadow({ mode: 'open' }); this.state = { loading: true }; }
-  connectedCallback() { this.load(); }
+  connectedCallback() {
+    // Behind the sign-in seed's gate: read again once someone signs in (its `ml-session` event).
+    this.onSession = (e) => { if (e.detail?.signedIn) this.load(); };
+    document.addEventListener('ml-session', this.onSession);
+    this.load();
+  }
+  disconnectedCallback() { document.removeEventListener('ml-session', this.onSession); }
   async load(fresh = false) {
     try { this.state = { data: await call('GET', `/owner${fresh ? '?fresh=1' : ''}`) }; }
     catch (e) { this.state = { error: e.message, status: e.status }; }

@@ -45,7 +45,7 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
   const ctx = {
     cfg, env, stage, keys, log, live: keys.want === 'live', n: physical(cfg), problems: [...keys.problems],
     client: keys.secret ? stripeClient({ key: keys.secret, version: cfg.stripeVersion, base: apiBase, fetchImpl }) : null,
-    currency: cfg.currency || null, account: null, payKey: null, hasSubscriptionLink: false,
+    currency: cfg.currency || null, account: null, payKey: null, hasSubscriptionLink: false, signedIn: !!signIn,
     db: {
       system: (sql, params) => (signIn ? signIn.asSystem(sql, params) : pool.query(sql, params)),
       caller: (token, sql, params) => (signIn && token ? signIn.asCaller(token, sql, params) : pool.query(sql, params)),
