@@ -71,6 +71,11 @@ A project can use either or both. The agent works out which from the rulebook an
   idempotent) using the stage's public address (platform piece 3).
 - Each event id is handled once (`stripe.events` ledger). Unknown objects get a 200. The cursor and ledger live
   in a `stripe` schema no request role is granted (seed rule 4/5).
+- *(Changed while building.)* An event's data is rendered in the API version current when the event was made,
+  not the pinned one, so the handler re-reads each object (session, refund, invoice, subscription) from Stripe and
+  works from that copy. The ledger is written after the work, so failed work is tried again; two paths at once
+  still write one row because every row's id is Stripe's. The ledger belongs to the payments table: when a Dev
+  rebuild makes that table anew (empty), the ledger and cursor start over and the feed reads the last 30 days again.
 - The success page also confirms by fetching the Checkout session (as Threefold does), so the buyer sees "paid"
   at once whatever the feeds are doing.
 
@@ -144,9 +149,14 @@ Mapped by settings like magic-links does with people. Names proven with the real
 
 - `server/index.js`: one `app.use` in the project's `server/src/server.js`. Routes under `/api/stripe/`:
   status, checkout (hosted and embedded), confirm, pay with a saved card, remove card, receipt, refund (owner),
-  portal session, notify. The notify route goes into the router stack ahead of `express.json()` (seed gotcha).
-- When the sign-in seed is installed: the notify path is added to its `publicPaths`, and the owner role is its
-  admin role. Without it: guest checkout only, and the owner page sits behind the project's own protection.
+  portal session, notify. *(Changed while building.)* The notify route needs no place ahead of `express.json()`:
+  the body is only a doorbell (its `id` is read whether or not express parsed it) and no signature is checked.
+- Stripe's return address (success/cancel URLs) is `PW_PUBLIC_URL`, else the request's Host, never Origin.
+- When the sign-in seed is installed: *(changed while building)* all of `/api/stripe` goes in its `publicPaths`
+  and the seed reads the session itself (`signIn.readSession`), so it can serve guests and signed-in buyers on
+  the same routes and still refuse what needs a person or the owner; the owner role is its admin role. Without
+  it: guest checkout only, and the owner page opens in Dev only, or through `isOwner(req)`, the project's own
+  protection (a published stage never falls back to an open owner page).
 - `ui/stripe-ui.js`: plain custom elements. A pay button, the embedded checkout, the owner page (payments,
   refunds, customers, subscriptions, sync report, account check). Disputes: shown and linked to that dispute in
   Stripe (evidence is not built in this version).

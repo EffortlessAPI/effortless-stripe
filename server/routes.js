@@ -1,0 +1,280 @@
+// /api/stripe/*: the seed's routes. JSON unless said.
+//
+//   GET  /status                      what the app needs to show a pay button: configured, test or live, the
+//                                     publishable key, the saved card, whether a guest may pay
+//   POST /checkout   { row | price, quantity, embedded, email }  -> { url, sessionId } | { clientSecret, sessionId, publishableKey }
+//                                     row: pay what that row of payTable owes now (read here, never from the browser)
+//                                     price: buy a catalog price by its id (catalog.js)
+//   POST /confirm    { sessionId }    back from Stripe's page: { paid, row, amount, paymentId } (read from Stripe)
+//   POST /pay-saved  { row }          charge the saved card, no page; 402 needs_checkout when the bank wants the buyer
+//   POST /remove-card                 forget the saved card (detached at Stripe too)
+//   GET  /receipt/:paymentId[?session=cs_...]  -> 302 to Stripe's receipt or invoice
+//   POST /refund     { paymentId, amount, attempt, reason }   the owner; the refund is its own row
+//   POST /portal                      Stripe's customer portal for the signed-in buyer (subscriptions, cards, invoices)
+//   POST /notify     { id }           Stripe's doorbell; GET /notify answers this stage's probe mark (endpoint.js)
+//   GET  /owner, POST /sync           the owner page's data, and the catalog sync now (owner)
+//   GET  /setup, GET /ui/<file>       the owner page, and the custom elements
+import crypto from 'node:crypto';
+import { handleEvent } from './events.js';
+import { probeMark } from './endpoint.js';
+import { cardLabel, customerOf, personOf, recordPayment, recordRefund, settleSession, stamp } from './payments.js';
+import { toMinor, fromMinor } from './money.js';
+import { singular } from './names.js';
+
+export async function readBody(req) {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body;
+  if (Buffer.isBuffer(req.body)) { try { return JSON.parse(req.body.toString('utf8') || '{}'); } catch { return {}; } }
+  const chunks = []; let n = 0;
+  for await (const c of req) {
+    n += c.length;
+    if (n > 64_000) throw Object.assign(new Error('body too large'), { status: 413 });
+    chunks.push(c);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { return {}; }
+}
+
+const ID = /^[A-Za-z0-9_.:@-]{1,200}$/;
+const fail = (status, error, message) => Object.assign(new Error(message || error), { status, code: error, words: message });
+
+/** The app's own address for Stripe to send the buyer back to: PW_PUBLIC_URL, else this request's Host (never Origin). */
+export function appAddress(ctx, req) {
+  if (ctx.env.PW_PUBLIC_URL) return String(ctx.env.PW_PUBLIC_URL).replace(/\/+$/, '');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)) throw fail(400, 'bad_host', 'This request has no address to come back to.');
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (/^(localhost|127\.|\[::1\])/.test(host) ? 'http' : 'https');
+  return `${proto === 'http' ? 'http' : 'https'}://${host}`;
+}
+
+export function routes(ctx) {
+  const { cfg, n } = ctx;
+  let rings = 0; let window = 0;
+
+  const needKeys = () => {
+    if (!ctx.client) throw fail(503, 'not_configured', 'Card payments are not connected yet.');
+  };
+  const needOwner = (req) => {
+    if (!req.stripe.owner) throw fail(req.stripe.who ? 403 : 401, req.stripe.who ? 'owner_only' : 'sign_in_required', 'Only the app\'s owner can do this.');
+  };
+
+  /** The row of payTable as the caller may see it (row-level security decides when signed in), with what it owes now. */
+  const payRow = async (req, id) => {
+    if (!n.payTable) throw fail(400, 'no_pay_table', 'This app does not take payments for rows.');
+    if (!ID.test(id)) throw fail(404, 'not_found', `There is no such ${singular(cfg.payTable).toLowerCase()}.`);
+    const sql = `SELECT "${ctx.payKey}"::text AS id, "${n.payAmount}" AS due, ${n.payDescription ? `"${n.payDescription}"::text` : 'NULL::text'} AS description
+                   FROM public."${n.payView}" WHERE "${ctx.payKey}"::text = $1`;
+    const w = req.stripe.who;
+    const row = (await (w ? ctx.db.caller(w.token, sql, [id]) : ctx.db.system(sql, [id]))).rows[0];
+    if (!row) throw fail(404, 'not_found', `There is no such ${singular(cfg.payTable).toLowerCase()}.`);
+    return row;
+  };
+
+  const buyer = async (req, email) => {
+    const w = req.stripe.who;
+    if (!w && !cfg.guestCheckout) throw fail(401, 'sign_in_required', 'Please sign in to pay.');
+    const person = w ? await personOf(ctx, w.claims.sub) : null;
+    return { signedIn: !!w, person, key: person?.key || null, email: person?.email || w?.claims?.email || (typeof email === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email.trim() : null) };
+  };
+
+  /** A Checkout Session: Stripe's page (hosted) or its form inside the app's page (embedded). */
+  const session = async (req, form, { embedded }) => {
+    const base = appAddress(ctx, req);
+    const back = (p) => `${base}${p}${p.includes('?') ? '&' : '?'}stripe_session={CHECKOUT_SESSION_ID}`;
+    const where = embedded
+      ? { ui_mode: 'embedded_page', redirect_on_completion: 'never' }
+      : { ui_mode: 'hosted_page', success_url: back(cfg.successPath), cancel_url: `${base}${cfg.cancelPath}` };
+    const s = await ctx.client.post('/checkout/sessions', {
+      ...form, ...where,
+      ...(cfg.brandName ? { branding_settings: { display_name: cfg.brandName } } : {}),
+      ...(cfg.collectTax ? { automatic_tax: { enabled: true }, ...(form.customer ? { customer_update: { address: 'auto', name: 'auto' } } : {}) } : {}),
+    });
+    return embedded ? { clientSecret: s.client_secret, sessionId: s.id, publishableKey: ctx.keys.publishable } : { url: s.url, sessionId: s.id };
+  };
+
+  const handlers = {
+    'GET /status': async (req) => {
+      const w = req.stripe.who;
+      const person = w ? await personOf(ctx, w.claims.sub).catch(() => null) : null;
+      return {
+        configured: !!ctx.client && !ctx.problems.length, mode: ctx.keys.want, stage: ctx.stage,
+        publishableKey: ctx.client ? ctx.keys.publishable : null,
+        signedIn: !!w, guestCheckout: cfg.guestCheckout, savedCards: cfg.savedCards && !!n.people,
+        card: person?.stripe_payment_method_id ? (person.payment_method_label || 'Saved card') : null,
+        owner: req.stripe.owner, sells: { rows: cfg.payTable || null, catalog: !!n.prices },
+        ...(req.stripe.owner ? { problems: ctx.problems } : {}),
+      };
+    },
+
+    'POST /checkout': async (req, body) => {
+      needKeys();
+      const b = await buyer(req, body.email);
+      if (body.price != null) {
+        if (!ctx.catalog) throw fail(400, 'no_catalog', 'This app does not sell from a catalog.');
+        return session(req, await ctx.catalog.checkoutForm(ctx, req, b, body), { embedded: !!body.embedded && !!ctx.keys.publishable });
+      }
+      const row = await payRow(req, String(body.row ?? ''));
+      const due = Number(row.due ?? 0);
+      if (!(due > 0)) throw fail(400, 'nothing_due', 'Nothing is due.');
+      const currency = ctx.currency;
+      const description = (row.description || `${singular(cfg.payTable)} ${row.id}`).slice(0, 250);
+      const save = cfg.savedCards && !!b.person;
+      const meta = stamp(ctx, { effortless_table: cfg.payTable, effortless_row: row.id, effortless_buyer: b.key || '', effortless_save_card: save ? '1' : '0', effortless_description: description });
+      const form = {
+        mode: 'payment',
+        line_items: [{ quantity: 1, price_data: { currency, unit_amount: toMinor(due, currency), product_data: { name: description } } }],
+        metadata: meta,
+        payment_intent_data: { metadata: meta, description },
+        ...(b.person ? { customer: await customerOf(ctx, b.person) } : { customer_creation: 'always', ...(b.email ? { customer_email: b.email } : {}) }),
+        ...(save ? { saved_payment_method_options: { payment_method_save: 'enabled' } } : {}),
+        ...(cfg.documents === 'invoices' ? { invoice_creation: { enabled: true, invoice_data: { metadata: meta, description } } } : {}),
+      };
+      return session(req, form, { embedded: !!body.embedded && !!ctx.keys.publishable });
+    },
+
+    'POST /confirm': async (req, body) => {
+      needKeys();
+      const id = String(body.sessionId ?? '');
+      if (!/^cs_[A-Za-z0-9_]{1,200}$/.test(id)) throw fail(400, 'session_required', 'No payment to confirm.');
+      let done;
+      try { done = await settleSession(ctx, id); } catch (e) {
+        if (e.missing) throw fail(404, 'not_found', 'Stripe does not know this payment.');
+        throw e;
+      }
+      void ctx.feed?.poll();
+      if (!done.ours) throw fail(404, 'not_found', 'This payment is not this app\'s.');
+      return { paid: done.paid, row: done.row, amount: done.amount, paymentId: done.paymentId || null, recorded: !!done.recorded };
+    },
+
+    'POST /pay-saved': async (req, body) => {
+      needKeys();
+      const w = req.stripe.who;
+      if (!w) throw fail(401, 'sign_in_required', 'Please sign in to pay.');
+      const row = await payRow(req, String(body.row ?? '')); // may the caller see it (row-level security)
+      // What is due and the payments so far, from ONE snapshot: the key below is then the same for a second click
+      // that comes before the first is recorded, and a click after it finds nothing due. (Read in two statements, a
+      // second click could see the old amount and the new count: a second charge.)
+      const now = (await ctx.db.system(
+        `SELECT v."${n.payAmount}" AS due, (SELECT count(*)::int FROM public."${n.payments}" p WHERE p."${n.payLink}"::text = v."${ctx.payKey}"::text) AS before
+           FROM public."${n.payView}" v WHERE v."${ctx.payKey}"::text = $1`, [row.id])).rows[0];
+      const due = Number(now?.due ?? 0);
+      if (!(due > 0)) throw fail(400, 'nothing_due', 'Nothing is due.');
+      const p = await personOf(ctx, w.claims.sub);
+      if (!p?.stripe_customer_id || !p.stripe_payment_method_id) throw fail(409, 'needs_checkout', 'No card is saved.');
+      const currency = ctx.currency; const cents = toMinor(due, currency);
+      const description = (row.description || `${singular(cfg.payTable)} ${row.id}`).slice(0, 250);
+      // The same row, amount, payments so far and card: a second click or a retry after a lost answer is the same charge.
+      const { before } = now;
+      let intent;
+      try {
+        intent = await ctx.client.post('/payment_intents', {
+          amount: cents, currency, customer: p.stripe_customer_id, payment_method: p.stripe_payment_method_id, off_session: true, confirm: true, description,
+          metadata: stamp(ctx, { effortless_table: cfg.payTable, effortless_row: row.id, effortless_buyer: p.key, effortless_via: 'saved', effortless_description: description }),
+        }, `saved-${cfg.projectName}-${ctx.stage}-${row.id}-${cents}-${before}-${p.stripe_payment_method_id}`);
+      } catch (e) {
+        if (e.stripe?.type === 'card_error' || e.stripe?.code === 'authentication_required') {
+          throw fail(402, 'needs_checkout', e.stripe?.code === 'authentication_required' ? 'Your bank wants you to confirm this payment. Please pay on the card page this once.' : `The saved card was refused (${e.message}). Please pay on the card page.`);
+        }
+        throw e;
+      }
+      if (intent.status !== 'succeeded') throw fail(402, 'needs_checkout', 'The saved card could not be charged. Please pay on the card page.');
+      await recordPayment(ctx, { reference: intent.id, amount: intent.amount_received ?? intent.amount, currency: intent.currency, row: row.id, buyer: p.key, description, intent: intent.id, customer: p.stripe_customer_id, created: intent.created });
+      return { paid: true, row: row.id, amount: fromMinor(intent.amount_received ?? intent.amount, intent.currency), paymentId: `pay-${intent.id}` };
+    },
+
+    'POST /remove-card': async (req) => {
+      const w = req.stripe.who;
+      if (!w) throw fail(401, 'sign_in_required', 'Please sign in.');
+      const p = await personOf(ctx, w.claims.sub);
+      if (!p) return { ok: true };
+      // Every card Stripe keeps for this person, not only the one on file: Stripe's page offers saved cards too.
+      if (ctx.client && p.stripe_customer_id) {
+        try {
+          for (const m of await ctx.client.all(`/customers/${encodeURIComponent(p.stripe_customer_id)}/payment_methods`, {}, 500)) {
+            try { await ctx.client.post(`/payment_methods/${encodeURIComponent(m.id)}/detach`); } catch { /* already gone */ }
+          }
+        } catch (e) { if (!e.missing) throw e; }
+      }
+      await ctx.db.system(`UPDATE public."${n.people}" SET stripe_payment_method_id = NULL, payment_method_label = NULL WHERE "${n.personKey}"::text = $1`, [p.key]);
+      return { ok: true };
+    },
+
+    'POST /refund': async (req, body) => {
+      needKeys(); needOwner(req);
+      const paymentId = String(body.paymentId ?? '');
+      const attempt = String(body.attempt ?? '');
+      if (!ID.test(paymentId) || !/^[A-Za-z0-9-]{8,64}$/.test(attempt)) throw fail(400, 'bad_request', 'Say which payment, how much, and send a new attempt id with each refund form.');
+      const p = (await ctx.db.system(
+        `SELECT p."${n.paymentKey}" AS id, p.amount, p.currency, p.stripe_payment_intent_id AS intent,
+                coalesce((SELECT sum(r.amount) FROM public."${n.refunds}" r WHERE r."${n.paymentLink}" = p."${n.paymentKey}" AND coalesce(r.status, '') NOT IN ('failed', 'canceled')), 0) AS refunded
+           FROM public."${n.payments}" p WHERE p."${n.paymentKey}" = $1`, [paymentId])).rows[0];
+      if (!p) throw fail(404, 'not_found', 'There is no such payment.');
+      if (!p.intent) throw fail(400, 'not_refundable', 'This payment was not taken by card here, so it cannot go back to one.');
+      const left = toMinor(Number(p.amount) - Number(p.refunded), p.currency);
+      const cents = body.amount == null || body.amount === '' ? left : toMinor(body.amount, p.currency);
+      if (!Number.isFinite(cents) || cents <= 0) throw fail(400, 'bad_amount', 'Enter the amount to refund.');
+      if (cents > left) throw fail(400, 'too_much', `At most ${fromMinor(left, p.currency)} ${p.currency.toUpperCase()} of this payment is left to refund.`);
+      const reason = typeof body.reason === 'string' ? body.reason.slice(0, 200) : '';
+      let refund;
+      try {
+        refund = await ctx.client.post('/refunds', {
+          payment_intent: p.intent, amount: cents,
+          metadata: stamp(ctx, { effortless_payment: p.id, ...(reason ? { effortless_reason: reason } : {}) }),
+        }, `refund-${cfg.projectName}-${ctx.stage}-${p.id}-${cents}-${attempt}`);
+      } catch (e) {
+        if (e.stripe?.type) throw fail(402, 'refund_refused', e.message);
+        throw e;
+      }
+      if (refund.status === 'failed' || refund.status === 'canceled') throw fail(402, 'refund_refused', 'Stripe could not send this refund.');
+      await recordRefund(ctx, refund);
+      return { refunded: true, paymentId: p.id, refundId: refund.id, amount: fromMinor(refund.amount, refund.currency), status: refund.status };
+    },
+
+    'POST /notify': async (req, body) => {
+      // The body says only which event to read; the event itself is read from Stripe with the secret key.
+      if (!ctx.client) throw fail(404, 'not_found');
+      const id = String(body?.id ?? '');
+      if (!/^evt_[A-Za-z0-9_]{1,200}$/.test(id)) return { received: true };
+      const minute = Math.floor(Date.now() / 60000);
+      if (minute !== window) { window = minute; rings = 0; }
+      // Every ring is a call to Stripe: past this many a minute, ring later (Stripe does; the feed finds it anyway).
+      if (++rings > 120) throw fail(429, 'busy', 'Ring again later.');
+      let event;
+      try { event = await ctx.client.get(`/events/${encodeURIComponent(id)}`); } catch (e) {
+        if (e.missing) return { received: true };
+        throw fail(500, 'notify_failed', e.message);
+      }
+      try { await handleEvent(ctx, event); } catch (e) { throw fail(500, 'notify_failed', e.message); }
+      return { received: true };
+    },
+    'GET /notify': async () => {
+      const probe = probeMark(ctx);
+      if (!probe) throw fail(404, 'not_found');
+      return { probe };
+    },
+
+    'GET /receipt': async (req, body, rest) => {
+      needKeys();
+      const paymentId = decodeURIComponent(rest);
+      if (!ID.test(paymentId)) throw fail(404, 'not_found', 'There is no such payment.');
+      const sql = `SELECT "${n.paymentKey}" AS id, stripe_payment_intent_id AS intent, stripe_invoice_id AS invoice, stripe_checkout_session_id AS session FROM public."${n.paymentsView}" WHERE "${n.paymentKey}" = $1`;
+      const w = req.stripe.who;
+      let p = w ? (await ctx.db.caller(w.token, sql, [paymentId])).rows[0] : null;
+      if (!p && (req.stripe.owner || req.query.session)) {
+        const sys = (await ctx.db.system(sql, [paymentId])).rows[0];
+        // A guest shows the payment page's id they came back with; the owner sees every receipt.
+        if (sys && (req.stripe.owner || (sys.session && req.query.session === sys.session))) p = sys;
+      }
+      if (!p) throw fail(404, 'not_found', 'There is no such payment.');
+      if (p.invoice) {
+        const inv = await ctx.client.get(`/invoices/${encodeURIComponent(p.invoice)}`);
+        if (inv.hosted_invoice_url) return { redirect: inv.hosted_invoice_url };
+      }
+      if (!p.intent) throw fail(404, 'no_receipt', 'Stripe has no receipt for this payment.');
+      const intent = await ctx.client.get(`/payment_intents/${encodeURIComponent(p.intent)}`, { expand: ['latest_charge'] });
+      const url = intent?.latest_charge?.receipt_url;
+      if (!url) throw fail(404, 'no_receipt', 'Stripe has no receipt for this payment yet.');
+      return { redirect: url };
+    },
+  };
+
+  return { handlers, payRow, attemptId: () => crypto.randomUUID() };
+}
