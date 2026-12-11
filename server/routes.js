@@ -251,6 +251,34 @@ export function routes(ctx) {
       return { probe };
     },
 
+    'GET /catalog': async () => {
+      // What is for sale, for the app's buy buttons: the rulebook's, never Stripe's.
+      if (!ctx.catalog) return { products: [] };
+      const { products, prices } = await (await import('./catalog.js')).readCatalog(ctx);
+      return {
+        products: products.filter((p) => p.is_active !== false).map((p) => ({
+          id: p.id, title: p.title || p.id, description: p.description || '',
+          prices: prices.filter((x) => x.product === p.id && x.is_active !== false).map((x) => ({ id: x.id, title: x.title || '', amount: Number(x.amount), currency: x.currency || ctx.currency, interval: x.interval || null, intervalCount: x.interval ? Number(x.interval_count || 1) : null })),
+        })).filter((p) => p.prices.length),
+      };
+    },
+
+    'POST /sync': async (req) => {
+      needKeys(); needOwner(req);
+      if (!ctx.catalog) throw fail(400, 'no_catalog', 'This app does not sell from a catalog.');
+      try { return await ctx.catalog.sync(ctx); } catch (e) { if (e.report) return e.report; throw e; }
+    },
+
+    'POST /portal': async (req) => {
+      needKeys();
+      const w = req.stripe.who;
+      if (!w) throw fail(401, 'sign_in_required', 'Please sign in.');
+      const p = await personOf(ctx, w.claims.sub);
+      if (!p?.stripe_customer_id) throw fail(409, 'no_customer', 'Nothing has been bought yet.');
+      const sub = ctx.subscriptions || (await import('./subscriptions.js')).stripeSubscriptions();
+      return { url: await sub.portalUrl(ctx, p.stripe_customer_id, `${appAddress(ctx, req)}${cfg.successPath}`) };
+    },
+
     'GET /receipt': async (req, body, rest) => {
       needKeys();
       const paymentId = decodeURIComponent(rest);

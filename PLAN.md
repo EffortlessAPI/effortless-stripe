@@ -81,8 +81,12 @@ A project can use either or both. The agent works out which from the rulebook an
 
 ### The catalog sync (the rulebook wins)
 
-- Product ids are ours: `prod_<rulebook id>` (Stripe accepts a given id), identical in test and live.
-- Each price carries `lookup_key` = the rulebook's price id. A changed amount, currency or interval makes a new
+- Product ids are ours (Stripe accepts a given id). *(Changed while building:* `ef_<project>_<stage>_<rulebook id>`
+  and lookup key `<project>.<stage>.<price id>`, not one id for test and live. Dev and Beta share Stripe's test
+  account and their rulebooks can differ: one id would have each server start set the other's catalog back and
+  make a new Price every time. The project in the id also keeps two projects on one account apart.)
+- A catalog price with no currency takes the `currency` setting, else the account's default.
+- Each price carries `lookup_key` = the rulebook's price id (scoped as above). A changed amount, currency or interval makes a new
   Price that takes the lookup key over (`transfer_lookup_key`), and the old one is archived. Subscriptions keep
   the price they started on.
 - Everything synced carries metadata `managed_by=effortless`, `effortless_project=<id>`,

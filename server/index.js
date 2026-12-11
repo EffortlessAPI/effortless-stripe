@@ -24,8 +24,9 @@ import { physical } from './names.js';
 import { stripeClient } from './stripe-api.js';
 import { stripeFeed } from './feed.js';
 import { stripeEndpoint, NOTIFY_PATH } from './endpoint.js';
-import { routes } from './routes.js';
-import { readBody } from './routes.js';
+import { routes, readBody } from './routes.js';
+import { stripeCatalog } from './catalog.js';
+import { stripeSubscriptions } from './subscriptions.js';
 
 export function parseCookies(header = '') {
   const out = {};
@@ -50,6 +51,7 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
       caller: (token, sql, params) => (signIn && token ? signIn.asCaller(token, sql, params) : pool.query(sql, params)),
     },
   };
+  ctx.catalog = ctx.n.prices ? stripeCatalog() : null;
   ctx.feed = stripeFeed(ctx, feedEveryMs ? { every: feedEveryMs } : {});
   ctx.endpoint = stripeEndpoint(ctx, { fetchImpl });
   const { handlers } = routes(ctx);
@@ -87,8 +89,13 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
     try {
       const db = (await ctx.db.system(`SELECT to_regprocedure('stripe.begin(text)') IS NOT NULL AS fn, to_regclass($1) IS NOT NULL AS payments, to_regclass($2) IS NOT NULL AS refunds,
           ${ctx.n.payTable ? `(SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) WHERE i.indrelid = to_regclass($3) AND i.indisprimary LIMIT 1)` : 'NULL'} AS pay_key,
-          EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $4 AND column_name = $5) AS sub_link`,
-      [`public.${ctx.n.payments}`, `public.${ctx.n.refunds}`, ctx.n.payTable ? `public.${ctx.n.payTable}` : null, ctx.n.payments, ctx.n.subscriptionLink])).rows[0];
+          EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $4 AND column_name = $5) AS sub_link,
+          to_regclass($6) IS NOT NULL AS subs, to_regclass($7) IS NOT NULL AS catalog`,
+      [`public.${ctx.n.payments}`, `public.${ctx.n.refunds}`, ctx.n.payTable ? `public.${ctx.n.payTable}` : null, ctx.n.payments, ctx.n.subscriptionLink,
+        `public.${ctx.n.subscriptions}`, ctx.n.prices ? `public.${ctx.n.pricesView}` : null])).rows[0];
+      if (ctx.n.prices && !db.catalog) problem(`The catalog tables (${cfg.productsTable}, ${cfg.pricesTable}) are not in the database: run install.mjs --write, then rebuild.`);
+      // Subscriptions are recorded where there is a table for them (the install adds it with a recurring price).
+      ctx.subscriptions = db.subs ? stripeSubscriptions() : null;
       if (!db.fn) problem('The database has no stripe schema yet: the seed\'s ERBCustomizations row is not built in. Run node server/stripe/scripts/install.mjs --write, then rebuild.');
       if (!db.payments || !db.refunds) problem(`The database has no ${cfg.paymentsTable} or ${cfg.refundsTable} table yet: run install.mjs --write, then rebuild.`);
       if (ctx.n.payTable && !db.pay_key) problem(`The table paid for, ${cfg.payTable}, is not in the database.`);
