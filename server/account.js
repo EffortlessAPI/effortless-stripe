@@ -23,6 +23,7 @@ const PROBES = [
   { call: 'GET /v1/payment_intents?limit=1', permission: 'PaymentIntents: Read', for: 'receipts' },
   { call: 'POST /v1/refunds', permission: 'Refunds: Write', for: 'refunds from the owner page' },
   { call: 'GET /v1/refunds?limit=1', permission: 'Refunds: Read' },
+  { call: 'GET /v1/disputes?limit=1', permission: 'Disputes: Read', for: 'disputes on the owner page', optional: true },
   { call: 'GET /v1/webhook_endpoints?limit=1', permission: 'Webhook Endpoints: Read' },
   { call: 'POST /v1/webhook_endpoints/we_effortless_probe', permission: 'Webhook Endpoints: Write', for: 'registering the doorbell (without it the pull feed alone records payments, every 5 minutes)', optional: true },
   { call: 'GET /v1/products?limit=1', permission: 'Products: Read', catalog: true },

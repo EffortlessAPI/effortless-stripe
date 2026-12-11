@@ -103,6 +103,16 @@ T('the owner page\'s data: the owner only; the key masked; what Stripe reported,
     assert.equal(o.body.payments[0].registration, 'r1');
     assert.equal(o.body.customers[0].payments, 1);
     assert.equal(o.body.dashboard, 'https://dashboard.stripe.com/test/');
+    assert.deepEqual(o.body.disputes, []);
+    // A dispute of this app's payment is shown and linked to Stripe; one of another app on the account is not.
+    const pi = o.body.payments[0].stripe_payment_intent_id;
+    const d = stripe.act.dispute(pi);
+    stripe.store.disputes.set('dp_other', { ...d, id: 'dp_other', payment_intent: 'pi_someone_else' });
+    const o2 = (await srv.call('GET', '/api/stripe/owner', null, { as: 'p-ann' })).body;
+    assert.equal(o2.disputes.length, 1, JSON.stringify(o2.disputes));
+    assert.equal(o2.disputes[0].paymentId, o.body.payments[0].payment_id);
+    assert.equal(o2.disputes[0].status, 'needs_response');
+    assert.equal(o2.disputes[0].link, `https://dashboard.stripe.com/test/disputes/${d.id}`);
   } finally { await srv.close(); await stripe.close(); await db.drop(); }
 });
 

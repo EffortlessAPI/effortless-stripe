@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payments</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; background: #fff; color: #1d1d1f; }
+    @media (prefers-color-scheme: dark) { body { background: #17171a; color: #f2f2f4; } }
+  </style>
+  <script type="module" src="/api/stripe/ui/stripe-ui.js"></script>
+  <script type="module">
+    // With the sign-in seed, the owner signs in here first (its gate); without it, the page opens as it is (Dev only,
+    // or the project's own protection).
+    const page = document.getElementById('page');
+    try {
+      await import('/api/magic-links/ui/magic-links-ui.js');
+      const gate = document.createElement('ml-gate');
+      gate.appendChild(document.createElement('stripe-owner'));
+      page.replaceChildren(gate);
+    } catch {
+      page.replaceChildren(document.createElement('stripe-owner'));
+    }
+  </script>
+</head>
+<body>
+  <div id="page"></div>
+</body>
+</html>

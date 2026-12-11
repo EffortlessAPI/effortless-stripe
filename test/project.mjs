@@ -98,7 +98,7 @@ export const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1
  * The project's server: express.json() first (as the Loops template has it, so the doorbell must work behind it),
  * the seed, a project route, and a 404 for the rest. Returns { base, call, payments, close }.
  */
-export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {}, signIn = true, isOwner, fetchImpl, start = true, jsonFirst = true, people, dbUrl }) {
+export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {}, signIn = true, isOwner, fetchImpl, start = true, jsonFirst = true, people, dbUrl, extra }) {
   const dir = configDir(config);
   const pool = new pg.Pool({ connectionString: dbUrl || db.url, max: 4 });
   const si = signIn ? fakeSignIn(pool, people) : null;
@@ -108,6 +108,7 @@ export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {},
   if (jsonFirst) app.use(express.json());
   app.use(payments.middleware);
   app.get('/api/hello', (_q, r) => r.json({ ok: true }));
+  extra?.(app);
   const server = http.createServer(app); const port = await listen(server);
   const base = `http://127.0.0.1:${port}`;
   let started = null;

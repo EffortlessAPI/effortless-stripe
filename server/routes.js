@@ -2,6 +2,7 @@
 //
 //   GET  /status                      what the app needs to show a pay button: configured, test or live, the
 //                                     publishable key, the saved card, whether a guest may pay
+//   GET  /row/:id                     what that row of payTable owes now, for its pay button
 //   POST /checkout   { row | price, quantity, embedded, email }  -> { url, sessionId } | { clientSecret, sessionId, publishableKey }
 //                                     row: pay what that row of payTable owes now (read here, never from the browser)
 //                                     price: buy a catalog price by its id (catalog.js)
@@ -97,13 +98,22 @@ export function routes(ctx) {
       const w = req.stripe.who;
       const person = w ? await personOf(ctx, w.claims.sub).catch(() => null) : null;
       return {
-        configured: !!ctx.client && !ctx.problems.length, mode: ctx.keys.want, stage: ctx.stage,
+        configured: !!ctx.client && !ctx.problems.length, mode: ctx.keys.want, stage: ctx.stage, currency: ctx.currency || null,
         publishableKey: ctx.client ? ctx.keys.publishable : null,
         signedIn: !!w, guestCheckout: cfg.guestCheckout, savedCards: cfg.savedCards && !!n.people,
         card: person?.stripe_payment_method_id ? (person.payment_method_label || 'Saved card') : null,
-        owner: req.stripe.owner, sells: { rows: cfg.payTable || null, catalog: !!n.prices },
+        owner: req.stripe.owner, sells: { rows: cfg.payTable || null, catalog: !!n.prices, subscriptions: !!ctx.subscriptions },
+        // Stripe.js of the pinned API version's release train (2026-03-25.dahlia: js.stripe.com/dahlia/stripe.js).
+        stripeJs: `https://js.stripe.com/${(cfg.stripeVersion.split('.')[1] || 'v3')}/stripe.js`,
         ...(req.stripe.owner ? { problems: ctx.problems } : {}),
       };
+    },
+
+    // What a row owes now, for its pay button (row-level security decides whether the caller may see it).
+    'GET /row': async (req, body, rest) => {
+      if (!req.stripe.who && !cfg.guestCheckout) throw fail(401, 'sign_in_required', 'Please sign in to pay.');
+      const row = await payRow(req, decodeURIComponent(rest));
+      return { id: row.id, due: Math.max(0, Number(row.due ?? 0)), currency: ctx.currency || null, description: row.description || `${singular(cfg.payTable)} ${row.id}` };
     },
 
     'POST /checkout': async (req, body) => {
@@ -284,6 +294,22 @@ export function routes(ctx) {
     // The owner page's data: the account check, the keys (masked), the catalog's last sync, the doorbell and the feed,
     // and what Stripe reported (from the app's own tables, newest first).
     'GET /owner': async (req) => {
+      // Disputes of this app's payments (the account may take payments for others too), each linked to Stripe,
+      // where the evidence is answered. null: the key may not read disputes, or Stripe did not answer.
+      const disputes = async () => {
+        if (!ctx.client) return null;
+        let list; try { list = await ctx.client.get('/disputes', { limit: 100 }); } catch { return null; }
+        const intents = [...new Set((list.data || []).map((d) => (typeof d.payment_intent === 'string' ? d.payment_intent : d.payment_intent?.id)).filter(Boolean))];
+        if (!intents.length) return [];
+        const ours = new Map((await ctx.db.system(`SELECT stripe_payment_intent_id AS intent, "${n.paymentKey}" AS id FROM public."${n.payments}" WHERE stripe_payment_intent_id = ANY($1)`, [intents])).rows.map((r) => [r.intent, r.id]));
+        const base = `https://dashboard.stripe.com/${ctx.live ? '' : 'test/'}`;
+        return list.data.filter((d) => ours.has(typeof d.payment_intent === 'string' ? d.payment_intent : d.payment_intent?.id)).map((d) => ({
+          id: d.id, paymentId: ours.get(typeof d.payment_intent === 'string' ? d.payment_intent : d.payment_intent.id),
+          amount: fromMinor(d.amount, d.currency), currency: d.currency, reason: d.reason, status: d.status,
+          dueBy: d.evidence_details?.due_by ? new Date(d.evidence_details.due_by * 1000).toISOString() : null,
+          created: new Date(d.created * 1000).toISOString(), link: `${base}disputes/${d.id}`,
+        }));
+      };
       needOwner(req);
       const now = Date.now();
       if (!ctx.checkCache || now - ctx.checkCache.at > 60000 || req.query.fresh) ctx.checkCache = { at: now, value: await accountCheck(ctx) };
@@ -302,6 +328,9 @@ export function routes(ctx) {
         subscriptions: ctx.subscriptions ? await q(`SELECT * FROM public."${n.subscriptionsView}" ORDER BY started_at DESC NULLS LAST LIMIT ${limit}`) : null,
         customers: await q(`SELECT stripe_customer_id AS customer, max(buyer_email) AS email, count(*)::int AS payments, sum(amount) AS paid, max(paid_at) AS last_paid
                               FROM public."${n.payments}" WHERE stripe_customer_id IS NOT NULL GROUP BY 1 ORDER BY max(paid_at) DESC LIMIT ${limit}`),
+        disputes: await disputes(),
+        // The column names of the rows above, which follow the project's table names.
+        columns: { payment: n.paymentKey, refund: n.refundKey, subscription: n.subscriptionKey, row: n.payLink || null, buyer: n.buyerLink || null, price: n.priceLink || null, paymentLink: n.paymentLink, rowTable: cfg.payTable || null },
         dashboard: `https://dashboard.stripe.com/${ctx.live ? '' : 'test/'}`,
       };
     },

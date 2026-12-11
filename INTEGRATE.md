@@ -152,18 +152,46 @@ row's amount due drops by it, and the owner page shows it.
 
 ## 8. The app
 
-Routes, all under `/api/stripe/`, same-origin, so the session cookie goes with them:
+In `app/index.html` load the elements once:
 
-- `GET status`: configured? signed in? a saved card? what is sold.
+```html
+<script type="module" src="/api/stripe/ui/stripe-ui.js"></script>
+```
+
+and put them where the app takes payment:
+
+- `<stripe-pay row="r1" label="Pay the fee"></stripe-pay>` on a row's page: shows what it owes now ("Pay the fee
+  $120.00"), "Nothing to pay." when nothing is due, and a signed-in buyer's saved card ("with Visa ending 4242").
+  The card form opens in a panel over the page (Stripe's own frame); `hosted` sends the buyer to Stripe's page
+  instead.
+- `<stripe-catalog></stripe-catalog>`: the rulebook's products and prices, each with its Buy or Subscribe button; or
+  `<stripe-pay price="gold-monthly"></stripe-pay>` for one price.
+- `<stripe-return></stripe-return>` on the page `successPath` points at (default `/`): back from Stripe's page it says
+  "Paid" at once, with the receipt.
+- `<stripe-portal></stripe-portal>` for subscribers: their Stripe page to change the card or cancel.
+- A link to `/api/stripe/setup` for the owner (with the sign-in seed: the admins).
+
+After a payment the elements fire `stripe-paid` on `document` (`{ row, price, amount, paymentId }`): reload the
+rows the app shows so the amount due updates. Colours follow `--stripe-accent`, `--stripe-bg`, `--stripe-fg`,
+`--stripe-muted`, `--stripe-line`.
+
+The routes underneath, all under `/api/stripe/` and same-origin (the session cookie goes with them), for an app that
+draws its own buttons:
+
+- `GET status`: configured? signed in? a saved card? what is sold; the publishable key and Stripe.js's address.
+- `GET row/:id`: what that row owes now, as the caller may see it.
 - `POST checkout` `{ row }` or `{ price, quantity }`, plus `embedded: true` for Stripe's embedded page: answers
   `{ url }` (go there) or `{ clientSecret }` (mount it with Stripe.js). Guests add `email`.
-- `POST confirm` `{ session }`: the success page calls it, so the buyer sees "paid" at once.
+- `POST confirm` `{ sessionId }` (the `stripe_session` the success page comes back with), so the buyer sees "paid"
+  at once.
 - `POST pay-saved` `{ row }`, `POST remove-card`: a signed-in buyer's saved card.
-- `POST portal`: a subscriber's Stripe customer portal (change card, cancel).
+- `POST portal`: a subscriber's Stripe customer portal.
 - `GET receipt/:paymentId`: the receipt or invoice.
-- `POST refund` `{ payment, amount?, reason? }`: the owner.
+- `POST refund` `{ paymentId, amount?, reason?, attempt }`: the owner; `attempt` is a new id per refund form (a retry
+  of the same form is the same refund).
 
-Works when: the pay button in the app takes a test payment end to end, and the row shows paid.
+Works when: in Dev the pay button takes a test payment end to end, the row then shows "Nothing to pay." (or what is
+left), and the owner page lists the payment.
 
 ## 9. Publishing
 

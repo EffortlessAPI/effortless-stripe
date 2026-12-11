@@ -170,7 +170,11 @@ Mapped by settings like magic-links does with people. Names proven with the real
   protection (a published stage never falls back to an open owner page).
 - `ui/stripe-ui.js`: plain custom elements. A pay button, the embedded checkout, the owner page (payments,
   refunds, customers, subscriptions, sync report, account check). Disputes: shown and linked to that dispute in
-  Stripe (evidence is not built in this version).
+  Stripe (evidence is not built in this version). *(As built:* also `<stripe-catalog>`, `<stripe-return>` for the
+  success page and `<stripe-portal>`; the pay button reads what its row owes now from `GET /api/stripe/row/:id`.
+  Stripe.js is loaded from `js.stripe.com/<release train>/stripe.js`, the train of the pinned `stripeVersion`
+  (`dahlia`), so the embedded form and the API speak the same version. Disputes are read from Stripe, only those of
+  this app's payments, and need the key's "Disputes: Read" (a warning, not a refusal, when missing).)
 
 ### Settings (replacements, each with a default)
 

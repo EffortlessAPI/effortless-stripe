@@ -39,7 +39,7 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
     customers: new Map(), payment_methods: new Map(), checkout_sessions: new Map(), payment_intents: new Map(),
     charges: new Map(), refunds: new Map(), events: new Map(), webhook_endpoints: new Map(), products: new Map(),
     prices: new Map(), subscriptions: new Map(), invoices: new Map(), invoice_payments: new Map(),
-    billing_portal_configurations: new Map(), portal_sessions: new Map(),
+    billing_portal_configurations: new Map(), portal_sessions: new Map(), disputes: new Map(),
   };
   const state = {
     keys: new Set([key]),
@@ -164,6 +164,7 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
     ['GET', /^\/v1\/refunds$/, (q) => list(store.refunds.values(), q)],
     ['GET', /^\/v1\/subscriptions$/, (q) => list(store.subscriptions.values(), q)],
     ['GET', /^\/v1\/invoices$/, (q) => list(store.invoices.values(), q)],
+    ['GET', /^\/v1\/disputes$/, (q) => list(store.disputes.values(), q, (d) => !q.payment_intent || d.payment_intent === q.payment_intent)],
     ['POST', /^\/v1\/customers$/, (q, f) => {
       const c = { id: id('cus'), object: 'customer', email: f.email || null, name: f.name || null, metadata: f.metadata || {}, created: stamp(), livemode, invoice_settings: { default_payment_method: null } };
       store.customers.set(c.id, c); event('customer.created', c); return c;
@@ -395,6 +396,13 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
       if (atPeriodEnd) { sub.cancel_at_period_end = true; event('customer.subscription.updated', sub, { cancel_at_period_end: false }); }
       else { sub.status = 'canceled'; sub.canceled_at = stamp(); sub.ended_at = stamp(); event('customer.subscription.deleted', sub); }
       return sub;
+    },
+    /** The buyer's bank disputes a payment. */
+    dispute(paymentIntentId, { reason = 'fraudulent' } = {}) {
+      const intent = store.payment_intents.get(paymentIntentId);
+      const d = { id: id('dp'), object: 'dispute', amount: intent.amount, currency: intent.currency, charge: intent.latest_charge, payment_intent: intent.id, reason, status: 'needs_response', is_charge_refundable: false,
+        evidence_details: { due_by: now() + 7 * 86400, has_evidence: false, past_due: false, submission_count: 0 }, metadata: {}, created: stamp(), livemode };
+      store.disputes.set(d.id, d); event('charge.dispute.created', d); return d;
     },
     /** A card saved on a customer outside a checkout (for pay-saved tests). */
     savedCard(customerId, last4 = '4242') { return newPaymentMethod(customerId, card(last4)); },
