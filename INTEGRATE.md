@@ -4,8 +4,15 @@ You are in a project with `effortless-rulebook/`, its own `server/` (Express, fr
 `server/src/server.js`) and an app in `app/`. The seed is in `server/stripe/`. Do the steps in order; each ends
 with how to know it worked. Every command runs from the project root.
 
+**No `server/src/server.js` yet?** The project runs on the rulebook's API alone. Adding this seed is the owner's yes
+to the project's own server, which holds the keys: add it (`mcp__rulebook__add_server` in the Build Engine, or
+Settings > Effortless setup, "Add the project's server"), say in one sentence that you did and why, and go on. Do not
+ask whether you may.
+
 **What to ask the owner, and only this:** the open questions of step 3, in one message. Everything else you work
-out. Say what each rulebook change adds before you write it.
+out. **What the owner already said is answered:** if their message names what is sold, whether buyers sign in, tax
+or receipts, do not ask it again, and never offer a choice that contradicts it (they said "both", do not ask "which
+one"; they said "signed in", do not recommend guest checkout). Say what each rulebook change adds before you write it.
 
 **Keys are never in the chat.** The owner puts them in the stage's Secrets (Settings > Secrets on
 effortlessapi.com). If someone pastes a key into the chat anyway, do not repeat it, do not write it to a file, and
@@ -56,7 +63,8 @@ and the people table (or that every buyer is a guest).
 
 Leave out what the rulebook or the earlier conversation already answered. The questions:
 
-- what is sold (confirm the proposal from step 2); one-off, recurring, or both;
+- what is sold (confirm the proposal from step 2); one-off, recurring, or both. Rows to pay for and a catalog can
+  BOTH be sold: let the owner pick more than one;
 - may someone pay without signing in (guest checkout)?
 - collect tax? (say what it costs and whether the account is registered: the `account` line of the doctor);
 - receipts (Stripe's, free) or invoices (Stripe Invoicing, a fee per paid invoice)?
