@@ -107,12 +107,19 @@ Read with the stage's key (`scripts/doctor.mjs`, the setup screen, and the agent
 - `GET /v1/tax/settings` and `/v1/tax/registrations`: Stripe Tax set up, and where.
 - Payment method configurations: which methods are on.
 - The customer portal configuration (the seed creates its own if none fits).
-- A probe of every call the seed makes, so a restricted key's missing permission is named.
+- A probe of every call the seed makes, so a restricted key's missing permission is named. *(As built:* reads
+  are made for real with `limit=1`; a write is probed with a call that cannot change anything, an update of an
+  object that does not exist or a create without its required fields, where 403 means the permission is
+  missing. Stripe documents 403 for a restricted key without permission. Open risk: whether Stripe checks the
+  permission before validating the body is not documented; check it once against a real restricted key (step 10).
+  `GET /v1/account` without an id is no longer in Stripe's reference but is what Threefold-era code uses; also
+  confirm in step 10.)
 
 **Billing (subscriptions) and Invoicing have no on/off switch:** they work on any account at a per-use fee. The
 agent never says "not activated"; it says what it costs ("subscriptions add about 0.7% on top of card fees").
 Check the current fees and the API names against Stripe's docs when building; do not hardcode a fee without a
-source and a date.
+source and a date. *(Done 2026-12-11, US: card 2.9% + 30c, Billing 0.7%, Invoicing Starter 0.4% per paid
+invoice, Tax 0.5% per transaction where registered; `server/fees.js` keeps each with its page and the date.)*
 
 What is refused or warned, each in one sentence to the owner:
 - Tax wanted, no registration: warned, checkout runs without tax until one exists.

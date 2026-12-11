@@ -20,6 +20,8 @@ import { probeMark } from './endpoint.js';
 import { cardLabel, customerOf, personOf, recordPayment, recordRefund, settleSession, stamp } from './payments.js';
 import { toMinor, fromMinor } from './money.js';
 import { singular } from './names.js';
+import { accountCheck } from './account.js';
+import { masked } from './keys.js';
 
 export async function readBody(req) {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body;
@@ -277,6 +279,31 @@ export function routes(ctx) {
       if (!p?.stripe_customer_id) throw fail(409, 'no_customer', 'Nothing has been bought yet.');
       const sub = ctx.subscriptions || (await import('./subscriptions.js')).stripeSubscriptions();
       return { url: await sub.portalUrl(ctx, p.stripe_customer_id, `${appAddress(ctx, req)}${cfg.successPath}`) };
+    },
+
+    // The owner page's data: the account check, the keys (masked), the catalog's last sync, the doorbell and the feed,
+    // and what Stripe reported (from the app's own tables, newest first).
+    'GET /owner': async (req) => {
+      needOwner(req);
+      const now = Date.now();
+      if (!ctx.checkCache || now - ctx.checkCache.at > 60000 || req.query.fresh) ctx.checkCache = { at: now, value: await accountCheck(ctx) };
+      const q = async (sql, params) => { try { return (await ctx.db.system(sql, params)).rows; } catch { return null; } };
+      const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+      const report = (await q('SELECT stripe.get($1) AS v', ['sync_report']))?.[0]?.v || null;
+      return {
+        stage: ctx.stage, mode: ctx.keys.want, problems: ctx.problems,
+        keys: { secret: masked(ctx.keys.secret), publishable: ctx.keys.publishable, restricted: ctx.keys.restricted, present: ctx.keys.present },
+        check: ctx.checkCache.value,
+        settings: { guestCheckout: cfg.guestCheckout, collectTax: cfg.collectTax, documents: cfg.documents, currency: ctx.currency, savedCards: cfg.savedCards, liveStages: cfg.liveStages, payTable: cfg.payTable || null, catalog: !!ctx.catalog },
+        sync: report, doorbell: ctx.endpoint.current(), feed: ctx.feed.last(),
+        events: await q('SELECT * FROM stripe.recent(50)'),
+        payments: await q(`SELECT * FROM public."${n.paymentsView}" ORDER BY paid_at DESC NULLS LAST LIMIT ${limit}`),
+        refunds: await q(`SELECT * FROM public."${n.refundsView}" ORDER BY refunded_at DESC NULLS LAST LIMIT ${limit}`),
+        subscriptions: ctx.subscriptions ? await q(`SELECT * FROM public."${n.subscriptionsView}" ORDER BY started_at DESC NULLS LAST LIMIT ${limit}`) : null,
+        customers: await q(`SELECT stripe_customer_id AS customer, max(buyer_email) AS email, count(*)::int AS payments, sum(amount) AS paid, max(paid_at) AS last_paid
+                              FROM public."${n.payments}" WHERE stripe_customer_id IS NOT NULL GROUP BY 1 ORDER BY max(paid_at) DESC LIMIT ${limit}`),
+        dashboard: `https://dashboard.stripe.com/${ctx.live ? '' : 'test/'}`,
+      };
     },
 
     'GET /receipt': async (req, body, rest) => {

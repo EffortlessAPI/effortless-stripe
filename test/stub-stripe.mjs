@@ -158,6 +158,12 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
       store.portal_sessions.set(s.id, s); return s;
     }],
 
+    ['GET', /^\/v1\/customers$/, (q) => list(store.customers.values(), q)],
+    ['GET', /^\/v1\/checkout\/sessions$/, (q) => list(store.checkout_sessions.values(), q)],
+    ['GET', /^\/v1\/payment_intents$/, (q) => list(store.payment_intents.values(), q)],
+    ['GET', /^\/v1\/refunds$/, (q) => list(store.refunds.values(), q)],
+    ['GET', /^\/v1\/subscriptions$/, (q) => list(store.subscriptions.values(), q)],
+    ['GET', /^\/v1\/invoices$/, (q) => list(store.invoices.values(), q)],
     ['POST', /^\/v1\/customers$/, (q, f) => {
       const c = { id: id('cus'), object: 'customer', email: f.email || null, name: f.name || null, metadata: f.metadata || {}, created: stamp(), livemode, invoice_settings: { default_payment_method: null } };
       store.customers.set(c.id, c); event('customer.created', c); return c;
@@ -171,6 +177,7 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
     }],
 
     ['POST', /^\/v1\/checkout\/sessions$/, (q, f) => {
+      if (!f.mode) return [400, { type: 'invalid_request_error', message: 'Missing required param: mode.', param: 'mode' }];
       if (f.customer && !store.customers.has(f.customer)) return missing('customer', f.customer);
       const items = (f.line_items || []).map((li) => {
         if (li.price && !store.prices.has(li.price)) return { bad: li.price };
@@ -200,6 +207,7 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
     ['GET', /^\/v1\/checkout\/sessions\/([^/]+)$/, (q, f, [sid]) => (store.checkout_sessions.has(sid) ? expand(store.checkout_sessions.get(sid), q) : missing('checkout.session', sid))],
 
     ['POST', /^\/v1\/payment_intents$/, (q, f) => {
+      if (!f.amount) return [400, { type: 'invalid_request_error', message: 'Missing required param: amount.', param: 'amount' }];
       const intent = { id: id('pi'), object: 'payment_intent', amount: Number(f.amount), currency: f.currency, customer: f.customer || null, payment_method: f.payment_method || null,
         description: f.description || null, metadata: f.metadata || {}, status: 'requires_confirmation', created: stamp(), livemode, latest_charge: null, amount_received: 0 };
       const pm = store.payment_methods.get(f.payment_method);
