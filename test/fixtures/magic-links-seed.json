@@ -1,0 +1,84 @@
+{
+ "seed": {
+  "id": "effortless-magic-links",
+  "version": "2.4.0"
+ },
+ "replacements": [
+  {
+   "key": "usersTable",
+   "default": "AppUsers"
+  },
+  {
+   "key": "userKeyField",
+   "default": "AppUserId"
+  },
+  {
+   "key": "emailField",
+   "default": "EmailAddress"
+  },
+  {
+   "key": "nameField",
+   "default": "DisplayName"
+  },
+  {
+   "key": "activeField",
+   "default": "IsActive"
+  },
+  {
+   "key": "roleField",
+   "default": "AppRole"
+  },
+  {
+   "key": "rolesTable",
+   "default": "AppRoles"
+  },
+  {
+   "key": "roleKeyField",
+   "default": "AppRoleId"
+  },
+  {
+   "key": "userRolesTable",
+   "default": ""
+  },
+  {
+   "key": "userRolesUserField",
+   "default": ""
+  },
+  {
+   "key": "userRolesRoleField",
+   "default": ""
+  },
+  {
+   "key": "adminRole",
+   "default": "admin"
+  },
+  {
+   "key": "sessionHours",
+   "default": "8"
+  },
+  {
+   "key": "claims",
+   "default": ""
+  },
+  {
+   "key": "protect",
+   "default": "/api"
+  },
+  {
+   "key": "publicPaths",
+   "default": "/api/server/health"
+  },
+  {
+   "key": "cookieName",
+   "default": "ml_session"
+  },
+  {
+   "key": "tenantId",
+   "default": ""
+  },
+  {
+   "key": "magicLinkBaseUrl",
+   "default": "https://magiclink.effortlessapi.com"
+  }
+ ]
+}

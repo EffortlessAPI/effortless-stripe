@@ -1,0 +1,11 @@
+{
+  "SSoTmeProjectId": "b7d4e2a1-5c3f-4e8a-9b6d-2f1a7c9e4d30",
+  "Name": "stripe",
+  "Description": "Stripe payments add-in: pay for a row's amount, or sell a catalog synced from the rulebook; payments, refunds and subscriptions recorded once in the app's own tables. Nothing to transpile: the files are the seed.",
+  "ProjectSettings": [],
+  "ProjectTranspilers": [],
+  "ShowHidden": false,
+  "ShowAllFiles": false,
+  "CurrentPath": null,
+  "SSoTmeProjectFiles": null
+}
