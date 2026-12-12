@@ -177,6 +177,10 @@ and put them where the app takes payment:
 - `<stripe-return></stripe-return>` on the page `successPath` points at (default `/`): back from Stripe's page it says
   "Paid" at once, with the receipt.
 - `<stripe-portal></stripe-portal>` for subscribers: their Stripe page to change the card or cancel.
+- `<stripe-card></stripe-card>` on the signed-in person's own page (Account, Profile, My plan): their saved card,
+  **Change card** (Stripe's form saves a new one and charges nothing) and **Forget this card**. Put it in every app
+  that keeps cards (`savedCards`); it shows nothing for a guest. With a saved card, a catalog Buy offers "Buy with
+  Visa ending 4242" (then Confirm) beside "Another card"; a subscription always starts on Stripe's page.
 - A link to `/api/stripe/setup` for the owner (with the sign-in seed: the admins).
 
 After a payment the elements fire `stripe-paid` on `document` (`{ row, price, amount, paymentId }`): reload the

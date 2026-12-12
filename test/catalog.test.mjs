@@ -197,3 +197,57 @@ T('a published stage whose catalog cannot be synced does not start; Dev starts a
     await dev.close();
   } finally { await stripe.close(); await db.drop(); }
 });
+
+T('a catalog purchase keeps the card; then one click buys with it, a double click is one charge, a subscription still goes to the page', async () => {
+  const w = await world('buysaved');
+  try {
+    const r = await w.call('POST', '/api/stripe/checkout', { price: 'day-once' }, { as: 'p-bob' });
+    const s = w.stripe.store.checkout_sessions.get(r.body.sessionId);
+    assert.ok(s.saved_payment_method_options, 'a one-time purchase offers to keep the card');
+    assert.equal(s.metadata.effortless_save_card, '1');
+    const sub = await w.call('POST', '/api/stripe/checkout', { price: 'gold-monthly' }, { as: 'p-bob' });
+    assert.equal(w.stripe.store.checkout_sessions.get(sub.body.sessionId).saved_payment_method_options, null, 'a subscription keeps its own card');
+    w.stripe.act.pay(r.body.sessionId, { save: true });
+    assert.equal((await w.call('POST', '/api/stripe/confirm', { sessionId: r.body.sessionId })).body.paid, true);
+    assert.equal((await w.call('GET', '/api/stripe/status', null, { as: 'p-bob' })).body.card, 'Visa ending 4242');
+
+    const buy = { price: 'day-once', quantity: 2, attempt: 'attempt-0001' };
+    const [a, b] = await Promise.all([w.call('POST', '/api/stripe/pay-saved', buy, { as: 'p-bob' }), w.call('POST', '/api/stripe/pay-saved', buy, { as: 'p-bob' })]);
+    assert.equal(a.body.paid, true, JSON.stringify(a.body));
+    assert.equal(a.body.amount, 30);
+    assert.equal(b.body.paymentId, a.body.paymentId, 'a double click is the same charge');
+    const saved = (await rows(w.db, `SELECT * FROM payments WHERE stripe_checkout_session_id IS NULL`));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].product_price, 'day-once'); assert.equal(saved[0].quantity, 2); assert.equal(Number(saved[0].amount), 30);
+    await w.srv.ctx.feed.poll();
+    assert.equal((await rows(w.db, 'SELECT * FROM payments WHERE stripe_checkout_session_id IS NULL')).length, 1, 'the feed records it once');
+
+    const again = await w.call('POST', '/api/stripe/pay-saved', { ...buy, attempt: 'attempt-0002' }, { as: 'p-bob' });
+    assert.notEqual(again.body.paymentId, a.body.paymentId, 'the next purchase is a charge of its own');
+    assert.equal((await w.call('POST', '/api/stripe/pay-saved', { price: 'day-once' }, { as: 'p-bob' })).body.error, 'attempt_required');
+    assert.equal((await w.call('POST', '/api/stripe/pay-saved', { price: 'gold-monthly', attempt: 'attempt-0003' }, { as: 'p-bob' })).body.error, 'needs_checkout');
+    assert.equal((await w.call('POST', '/api/stripe/pay-saved', { price: 'day-once', attempt: 'attempt-0004' })).status, 401, 'a guest has no saved card');
+  } finally { await w.close(); }
+});
+
+T('<stripe-card>: change the card with no payment, then forget it', async () => {
+  const w = await world('cardpage');
+  try {
+    const r = await w.call('POST', '/api/stripe/card', {}, { as: 'p-bob' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const s = w.stripe.store.checkout_sessions.get(r.body.sessionId);
+    assert.equal(s.mode, 'setup'); assert.equal(s.currency ?? 'usd', 'usd'); assert.ok(s.customer);
+    w.stripe.act.setup(r.body.sessionId, { last4: '1881' });
+    const kept = await w.call('POST', '/api/stripe/card-saved', { sessionId: r.body.sessionId }, { as: 'p-bob' });
+    assert.equal(kept.body.saved, true, JSON.stringify(kept.body));
+    assert.equal(kept.body.card, 'Visa ending 1881');
+    assert.equal((await rows(w.db, 'SELECT * FROM payments')).length, 0, 'saving a card pays nothing');
+    assert.equal((await w.call('GET', '/api/stripe/status', null, { as: 'p-bob' })).body.card, 'Visa ending 1881');
+    await w.srv.ctx.feed.poll();
+    assert.equal((await rows(w.db, 'SELECT * FROM payments')).length, 0, 'nor does its event');
+
+    assert.equal((await w.call('POST', '/api/stripe/remove-card', {}, { as: 'p-bob' })).status, 200);
+    assert.equal((await w.call('GET', '/api/stripe/status', null, { as: 'p-bob' })).body.card, null);
+    assert.equal((await w.call('POST', '/api/stripe/card', {})).status, 401, 'a guest has no card to change');
+  } finally { await w.close(); }
+});

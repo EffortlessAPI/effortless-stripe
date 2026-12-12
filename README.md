@@ -29,9 +29,11 @@ table, once.
 
 ## What you get
 
-- `<stripe-pay row="r1">`, `<stripe-catalog>`, `<stripe-return>`, `<stripe-portal>` and `<stripe-owner>`
+- `<stripe-pay row="r1">`, `<stripe-catalog>`, `<stripe-return>`, `<stripe-portal>`, `<stripe-card>` and `<stripe-owner>`
   (`ui/stripe-ui.js`): plain custom elements, no build.
-- Saved cards for signed-in buyers (pay again without the form; 3-D Secure falls back to the form), refunds from
+- Saved cards for signed-in buyers: kept from any payment or purchase, used in one click for a row or a catalog
+  purchase (a purchase asks to confirm; 3-D Secure falls back to the form), and seen, changed or forgotten with
+  `<stripe-card>` on an account page. Refunds from
   the owner page as rows of their own, receipts or Stripe invoices, Stripe Tax, subscriptions with the customer
   portal.
 - The owner page (`/api/stripe/setup`): the account check in words, what Stripe charges for the owner's choices

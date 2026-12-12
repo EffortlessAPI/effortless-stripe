@@ -1,7 +1,7 @@
 {
   "seed": {
     "id": "effortless-stripe",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "displayName": "Payments with Stripe",
     "tagline": "Take card payments for what a row owes or from a catalog. Test keys everywhere but Production, every payment recorded once, the rulebook stays the source of truth.",
     "description": "Adds Stripe payments to a project's own server (server/stripe). People pay what a row owes (a registration's AmountToPay, read on the server, never sent by the browser) or buy from a catalog of products and prices kept in the rulebook and synced to Stripe (the rulebook wins; a change made in Stripe is set back). Subscriptions, the customer portal, saved cards, refunds as rows of their own, receipts or invoices, and tax. Every payment Stripe reports is recorded once, from a pull feed and a self-registering webhook that is only a doorbell (the event is read back from Stripe, so there is no signing secret). The owner page shows the account check in words, what Stripe charges with its sources, payments, refunds, subscriptions, customers and disputes. With the sign-in seed, buyers are its people and the owner is its admin. No SDK, no runtime dependency.",

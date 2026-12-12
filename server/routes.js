@@ -8,6 +8,9 @@
 //                                     price: buy a catalog price by its id (catalog.js)
 //   POST /confirm    { sessionId }    back from Stripe's page: { paid, row, amount, paymentId } (read from Stripe)
 //   POST /pay-saved  { row }          charge the saved card, no page; 402 needs_checkout when the bank wants the buyer
+//   POST /pay-saved  { price, quantity, attempt }   buy a one-time catalog price with the saved card, no page
+//   POST /card       { embedded }     Stripe's form to save a card, charging nothing (<stripe-card>'s Change card)
+//   POST /card-saved { sessionId }    keep the card that form saved on file
 //   POST /remove-card                 forget the saved card (detached at Stripe too)
 //   GET  /receipt/:paymentId[?session=cs_...]  -> 302 to Stripe's receipt or invoice
 //   POST /refund     { paymentId, amount, attempt, reason }   the owner; the refund is its own row
@@ -71,6 +74,39 @@ export function routes(ctx) {
     return row;
   };
 
+  const refused = (e) => {
+    if (e.stripe?.type === 'card_error' || e.stripe?.code === 'authentication_required') {
+      return fail(402, 'needs_checkout', e.stripe?.code === 'authentication_required' ? 'Your bank wants you to confirm this payment. Please pay on the card page this once.' : `The saved card was refused (${e.message}). Please pay on the card page.`);
+    }
+    return e;
+  };
+
+  /**
+   * A catalog price bought with the saved card, no page (one-time prices: a subscription starts on Stripe's page).
+   * Nothing is "due" to make a second click the same charge, so the button sends `attempt`, one id per purchase
+   * it offers: a double click or a retry after a lost answer is the same charge; the next purchase has a new id.
+   */
+  const buySaved = async (req, body, w) => {
+    if (!ctx.catalog) throw fail(400, 'no_catalog', 'This app does not sell from a catalog.');
+    const attempt = String(body.attempt ?? '');
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(attempt)) throw fail(400, 'attempt_required', 'Please try again.');
+    const { row, price, quantity, description, recurring } = await ctx.catalog.priceOf(ctx, body);
+    if (recurring) throw fail(409, 'needs_checkout', 'A subscription starts on the card page.');
+    const p = await personOf(ctx, w.claims.sub);
+    if (!p?.stripe_customer_id || !p.stripe_payment_method_id) throw fail(409, 'needs_checkout', 'No card is saved.');
+    const amount = Number(price.unit_amount) * quantity;
+    let intent;
+    try {
+      intent = await ctx.client.post('/payment_intents', {
+        amount, currency: price.currency, customer: p.stripe_customer_id, payment_method: p.stripe_payment_method_id, off_session: true, confirm: true, description,
+        metadata: stamp(ctx, { effortless_price: row.id, effortless_quantity: String(quantity), effortless_buyer: p.key, effortless_via: 'saved', effortless_description: description }),
+      }, `saved-${cfg.projectName}-${ctx.stage}-price-${row.id}-${quantity}-${p.key}-${attempt}`);
+    } catch (e) { throw refused(e); }
+    if (intent.status !== 'succeeded') throw fail(402, 'needs_checkout', 'The saved card could not be charged. Please pay on the card page.');
+    await recordPayment(ctx, { reference: intent.id, amount: intent.amount_received ?? intent.amount, currency: intent.currency, buyer: p.key, price: row.id, quantity, description, intent: intent.id, customer: p.stripe_customer_id, created: intent.created });
+    return { paid: true, price: row.id, amount: fromMinor(intent.amount_received ?? intent.amount, intent.currency), paymentId: `pay-${intent.id}` };
+  };
+
   const buyer = async (req, email) => {
     const w = req.stripe.who;
     if (!w && !cfg.guestCheckout) throw fail(401, 'sign_in_required', 'Please sign in to pay.');
@@ -88,7 +124,7 @@ export function routes(ctx) {
     const s = await ctx.client.post('/checkout/sessions', {
       ...form, ...where,
       ...(cfg.brandName ? { branding_settings: { display_name: cfg.brandName } } : {}),
-      ...(cfg.collectTax ? { automatic_tax: { enabled: true }, ...(form.customer ? { customer_update: { address: 'auto', name: 'auto' } } : {}) } : {}),
+      ...(cfg.collectTax && form.mode !== 'setup' ? { automatic_tax: { enabled: true }, ...(form.customer ? { customer_update: { address: 'auto', name: 'auto' } } : {}) } : {}),
     });
     return embedded ? { clientSecret: s.client_secret, sessionId: s.id, publishableKey: ctx.keys.publishable } : { url: s.url, sessionId: s.id };
   };
@@ -160,6 +196,7 @@ export function routes(ctx) {
       needKeys();
       const w = req.stripe.who;
       if (!w) throw fail(401, 'sign_in_required', 'Please sign in to pay.');
+      if (body.price != null) return buySaved(req, body, w);
       const row = await payRow(req, String(body.row ?? '')); // may the caller see it (row-level security)
       // What is due and the payments so far, from ONE snapshot: the key below is then the same for a second click
       // that comes before the first is recorded, and a click after it finds nothing due. (Read in two statements, a
@@ -181,15 +218,34 @@ export function routes(ctx) {
           amount: cents, currency, customer: p.stripe_customer_id, payment_method: p.stripe_payment_method_id, off_session: true, confirm: true, description,
           metadata: stamp(ctx, { effortless_table: cfg.payTable, effortless_row: row.id, effortless_buyer: p.key, effortless_via: 'saved', effortless_description: description }),
         }, `saved-${cfg.projectName}-${ctx.stage}-${row.id}-${cents}-${before}-${p.stripe_payment_method_id}`);
-      } catch (e) {
-        if (e.stripe?.type === 'card_error' || e.stripe?.code === 'authentication_required') {
-          throw fail(402, 'needs_checkout', e.stripe?.code === 'authentication_required' ? 'Your bank wants you to confirm this payment. Please pay on the card page this once.' : `The saved card was refused (${e.message}). Please pay on the card page.`);
-        }
-        throw e;
-      }
+      } catch (e) { throw refused(e); }
       if (intent.status !== 'succeeded') throw fail(402, 'needs_checkout', 'The saved card could not be charged. Please pay on the card page.');
       await recordPayment(ctx, { reference: intent.id, amount: intent.amount_received ?? intent.amount, currency: intent.currency, row: row.id, buyer: p.key, description, intent: intent.id, customer: p.stripe_customer_id, created: intent.created });
       return { paid: true, row: row.id, amount: fromMinor(intent.amount_received ?? intent.amount, intent.currency), paymentId: `pay-${intent.id}` };
+    },
+
+    // <stripe-card>'s Change card: Stripe's form saves a card and charges nothing; card-saved then keeps it on file.
+    'POST /card': async (req, body) => {
+      needKeys();
+      const w = req.stripe.who;
+      if (!w) throw fail(401, 'sign_in_required', 'Please sign in.');
+      if (!(cfg.savedCards && n.people)) throw fail(400, 'no_saved_cards', 'This app does not keep cards.');
+      const p = await personOf(ctx, w.claims.sub);
+      if (!p) throw fail(404, 'not_found', 'There is no such person.');
+      const form = { mode: 'setup', currency: ctx.currency, customer: await customerOf(ctx, p), metadata: stamp(ctx, { effortless_card_setup: '1', effortless_buyer: p.key }) };
+      return session(req, form, { embedded: !!body.embedded && !!ctx.keys.publishable });
+    },
+    'POST /card-saved': async (req, body) => {
+      needKeys();
+      const w = req.stripe.who;
+      if (!w) throw fail(401, 'sign_in_required', 'Please sign in.');
+      const id = String(body.sessionId ?? '');
+      if (!/^cs_[A-Za-z0-9_]{1,200}$/.test(id)) throw fail(400, 'session_required', 'No card to keep.');
+      let done;
+      try { done = await settleSession(ctx, id); } catch (e) { if (e.missing) throw fail(404, 'not_found', 'Stripe does not know this.'); throw e; }
+      if (!done.ours) throw fail(404, 'not_found', 'This card is not this app\'s.');
+      const now = await personOf(ctx, w.claims.sub);
+      return { saved: !!done.cardSaved, card: now?.stripe_payment_method_id ? (now.payment_method_label || 'Saved card') : null };
     },
 
     'POST /remove-card': async (req) => {

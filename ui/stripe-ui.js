@@ -9,6 +9,7 @@
 //   <stripe-catalog></stripe-catalog>              what is for sale (the rulebook's products and prices), each with its button
 //   <stripe-return></stripe-return>                on the success page: says "paid" at once (the server asks Stripe)
 //   <stripe-portal></stripe-portal>                a subscriber's Stripe page: change card, cancel, invoices
+//   <stripe-card></stripe-card>                    the signed-in person's saved card: see it, change it, forget it
 //   <stripe-owner></stripe-owner>                  the owner page (served at /api/stripe/setup)
 //
 // A payment fires `stripe-paid` on document with { row, price, amount, paymentId }, so the app can reload its rows.
@@ -149,7 +150,9 @@ class StripePay extends HTMLElement {
     const what = this.what();
     this.set({ busy: true, error: null, note: null });
     try {
-      const r = await call('POST', '/pay-saved', what);
+      // A purchase has nothing "due" to make a double click one charge: this purchase's own id does (see buySaved).
+      const r = await call('POST', '/pay-saved', what.price ? { ...what, attempt: this.state.attempt } : what);
+      this.state.confirming = false; this.state.attempt = null;
       this.set({ busy: false, done: `Paid ${money(r.amount, this.state.status.currency)} with your saved card. Thank you.`, paymentId: r.paymentId });
       paid({ ...what, amount: r.amount, paymentId: r.paymentId });
     } catch (e) {
@@ -180,6 +183,13 @@ class StripePay extends HTMLElement {
       body = `<button class="primary" data-act="saved" ${st.busy ? 'disabled' : ''}>${esc(label)} with ${esc(s.card)}</button>
         <button data-act="pay" ${st.busy ? 'disabled' : ''}>Another card</button>
         <button class="link" data-act="forget" ${st.busy ? 'disabled' : ''}>Forget this card</button>`;
+    } else if (what.price && !this.hasAttribute('recurring') && s.card && !st.savedFailed) {
+      // A purchase with the saved card asks once more: a stray click must not buy anything.
+      body = st.confirming
+        ? `<button class="primary" data-act="saved" ${st.busy ? 'disabled' : ''}>Confirm: pay with ${esc(s.card)}</button>
+           <button data-act="cancel" ${st.busy ? 'disabled' : ''}>Cancel</button>`
+        : `<button class="primary" data-act="ask" ${st.busy ? 'disabled' : ''}>${esc(label)} with ${esc(s.card)}</button>
+           <button data-act="pay" ${st.busy ? 'disabled' : ''}>Another card</button>`;
     } else body = `<button class="primary" data-act="pay" ${st.busy ? 'disabled' : ''}>${esc(label)}</button>`;
     this.shadowRoot.innerHTML = `<style>${BASE_CSS}</style><div class="row" part="wrap">${body}</div>
       ${s.mode === 'test' && s.configured && !this.hasAttribute('no-hint') && !st.done && !(st.due && !(st.due.due > 0)) ? '<div class="muted" part="test" style="font-size:12px;margin-top:4px">Test mode: card 4242 4242 4242 4242, any future date, any CVC.</div>' : ''}
@@ -187,6 +197,59 @@ class StripePay extends HTMLElement {
       ${st.error ? `<div class="err" role="alert" style="margin-top:4px">${esc(st.error)}</div>` : ''}`;
     this.shadowRoot.querySelector('[data-act="pay"]')?.addEventListener('click', () => this.pay());
     this.shadowRoot.querySelector('[data-act="saved"]')?.addEventListener('click', () => this.paySaved());
+    this.shadowRoot.querySelector('[data-act="forget"]')?.addEventListener('click', () => this.forget());
+    this.shadowRoot.querySelector('[data-act="ask"]')?.addEventListener('click', () => this.set({ confirming: true, attempt: newAttempt(), error: null }));
+    this.shadowRoot.querySelector('[data-act="cancel"]')?.addEventListener('click', () => this.set({ confirming: false, attempt: null }));
+  }
+}
+
+const newAttempt = () => (crypto.randomUUID ? crypto.randomUUID() : `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`);
+
+// -------------------------------------------------------------------------------------------- <stripe-card>
+// The signed-in person's saved card, for an account page: which card, Change card (Stripe's form saves a new one and
+// charges nothing) and Forget this card. Nothing shows for a guest or an app that keeps no cards.
+class StripeCard extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }); this.state = { busy: false }; }
+  connectedCallback() { this.onPaid = () => this.load(true); document.addEventListener('stripe-paid', this.onPaid); this.load(); }
+  disconnectedCallback() { document.removeEventListener('stripe-paid', this.onPaid); }
+  async load(fresh = false) { this.state.status = await status(fresh); this.render(); }
+  set(patch) { Object.assign(this.state, patch); this.render(); }
+  async change() {
+    const s = this.state.status;
+    this.set({ busy: true, error: null, note: null });
+    try {
+      const embedded = !!s.publishableKey;
+      const r = await call('POST', '/card', { embedded });
+      if (r.url) { window.location.assign(r.url); return; }
+      const out = await checkoutPanel({ title: 'Your card', publishableKey: r.publishableKey || s.publishableKey, clientSecret: r.clientSecret, stripeJs: s.stripeJs });
+      if (!out.complete) { this.set({ busy: false }); return; }
+      const c = await call('POST', '/card-saved', { sessionId: r.sessionId });
+      this.state.status = await status(true);
+      this.set({ busy: false, note: c.saved ? `Saved. Payments now use ${c.card}.` : 'Stripe is still saving the card; this page shows it when it is done.' });
+    } catch (e) { this.set({ busy: false, error: e.message }); }
+  }
+  async forget() {
+    this.set({ busy: true, error: null, note: null });
+    try { await call('POST', '/remove-card'); this.state.status = await status(true); this.set({ busy: false, note: 'The saved card is forgotten, here and at Stripe.' }); }
+    catch (e) { this.set({ busy: false, error: e.message }); }
+  }
+  render() {
+    const st = this.state; const s = st.status || {};
+    let body;
+    if (!st.status) body = '<span class="muted">…</span>';
+    else if (s.error) body = `<span class="err">${esc(s.error)}</span>`;
+    else if (!s.savedCards) body = '';
+    else if (!s.signedIn) body = '<span class="muted">Sign in to see your card.</span>';
+    else if (!s.configured) body = '<span class="muted">Card payments are not connected yet.</span>';
+    else if (s.card) {
+      body = `<span part="card">${esc(s.card)}</span>
+        <button data-act="change" ${st.busy ? 'disabled' : ''}>Change card</button>
+        <button class="link" data-act="forget" ${st.busy ? 'disabled' : ''}>Forget this card</button>`;
+    } else body = `<span class="muted" part="card">No card saved.</span> <button data-act="change" ${st.busy ? 'disabled' : ''}>Add a card</button>`;
+    this.shadowRoot.innerHTML = `<style>${BASE_CSS}</style><div class="row" part="wrap">${body}</div>
+      ${st.note ? `<div class="muted" style="margin-top:4px">${esc(st.note)}</div>` : ''}
+      ${st.error ? `<div class="err" role="alert" style="margin-top:4px">${esc(st.error)}</div>` : ''}`;
+    this.shadowRoot.querySelector('[data-act="change"]')?.addEventListener('click', () => this.change());
     this.shadowRoot.querySelector('[data-act="forget"]')?.addEventListener('click', () => this.forget());
   }
 }
@@ -204,7 +267,7 @@ class StripeCatalog extends HTMLElement {
       .card { border: 1px solid var(--ln); border-radius: 12px; padding: 14px; } h3 { margin: 0 0 4px; font-size: 17px; } .price { margin-top: 10px; }</style>
       ${c.products.length ? `<div class="grid">${c.products.map((p) => `<div class="card" part="product"><h3>${esc(p.title)}</h3>${p.description ? `<div class="muted">${esc(p.description)}</div>` : ''}
         ${p.prices.map((x) => `<div class="price"><div>${x.title ? `${esc(x.title)}: ` : ''}<strong>${esc(every(x, x.interval, x.intervalCount))}</strong></div>
-          <stripe-pay price="${esc(x.id)}" label="${x.interval ? 'Subscribe' : 'Buy'}" no-hint${hosted}></stripe-pay></div>`).join('')}</div>`).join('')}</div>`
+          <stripe-pay price="${esc(x.id)}" label="${x.interval ? 'Subscribe' : 'Buy'}"${x.interval ? ' recurring' : ''} no-hint${hosted}></stripe-pay></div>`).join('')}</div>`).join('')}</div>`
         : '<span class="muted">Nothing is for sale yet.</span>'}
       ${c.products.length && (await status()).mode === 'test' ? '<div class="muted" style="font-size:12px;margin-top:8px">Test mode: card 4242 4242 4242 4242, any future date, any CVC.</div>' : ''}`;
   }
@@ -381,4 +444,5 @@ define('stripe-pay', StripePay);
 define('stripe-catalog', StripeCatalog);
 define('stripe-return', StripeReturn);
 define('stripe-portal', StripePortal);
+define('stripe-card', StripeCard);
 define('stripe-owner', StripeOwner);

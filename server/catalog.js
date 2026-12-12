@@ -201,8 +201,9 @@ export function stripeCatalog() {
     lookupKeyOf,
 
     /** The Checkout form for a catalog price (body.price is the rulebook's price id). */
-    async checkoutForm(ctx, req, buyer, body) {
-      const { n, cfg } = ctx;
+    /** The catalog price asked for, as the rulebook has it and as Stripe has it (made now if the sync has not). */
+    async priceOf(ctx, body) {
+      const { n } = ctx;
       const priceId = String(body.price ?? '');
       const quantity = Math.max(1, Math.min(99, Math.floor(Number(body.quantity ?? 1)) || 1));
       const row = /^[A-Za-z0-9_.:@-]{1,200}$/.test(priceId) ? (await ctx.db.system(
@@ -223,8 +224,15 @@ export function stripeCatalog() {
       }
       if (!price) throw Object.assign(new Error('not_sold'), { status: 503, code: 'not_sold', words: 'This cannot be bought right now. Please try again shortly.' });
       const description = `${row.title || row.product}${row.price_title ? ` (${row.price_title})` : ''}`.slice(0, 250);
-      const meta = stamp(ctx, { effortless_price: row.id, effortless_quantity: String(quantity), effortless_buyer: buyer.key || '', effortless_description: description, effortless_save_card: '0' });
-      const recurring = !!w.recurring;
+      return { row, price, quantity, description, recurring: !!w.recurring };
+    },
+
+    async checkoutForm(ctx, req, buyer, body) {
+      const { cfg } = ctx;
+      const { row, price, quantity, description, recurring } = await api.priceOf(ctx, body);
+      // A one-time purchase offers to keep the card, as paying a row does (a subscription keeps its own).
+      const save = !recurring && cfg.savedCards && !!ctx.n.people && !!buyer.person;
+      const meta = stamp(ctx, { effortless_price: row.id, effortless_quantity: String(quantity), effortless_buyer: buyer.key || '', effortless_description: description, effortless_save_card: save ? '1' : '0' });
       if (recurring && !buyer.signedIn && !cfg.guestCheckout) throw Object.assign(new Error('sign_in_required'), { status: 401, code: 'sign_in_required', words: 'Please sign in to subscribe.' });
       const customer = buyer.person ? await customerOf(ctx, buyer.person) : null;
       return {
@@ -233,6 +241,7 @@ export function stripeCatalog() {
         metadata: meta,
         ...(recurring ? { subscription_data: { metadata: meta, description } } : { payment_intent_data: { metadata: meta, description } }),
         ...(customer ? { customer } : recurring ? (buyer.email ? { customer_email: buyer.email } : {}) : { customer_creation: 'always', ...(buyer.email ? { customer_email: buyer.email } : {}) }),
+        ...(save ? { saved_payment_method_options: { payment_method_save: 'enabled' } } : {}),
         ...(!recurring && cfg.documents === 'invoices' ? { invoice_creation: { enabled: true, invoice_data: { metadata: meta, description } } } : {}),
       };
     },

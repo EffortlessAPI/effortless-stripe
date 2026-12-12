@@ -36,7 +36,7 @@ async function dispatch(ctx, event) {
       if (pi.status !== 'succeeded') return 'not paid';
       const m = pi.metadata || {};
       const recorded = await recordPayment(ctx, { reference: pi.id, amount: pi.amount_received ?? pi.amount, currency: pi.currency, row: m.effortless_row, buyer: m.effortless_buyer,
-        description: m.effortless_description, intent: pi.id, customer: pi.customer, created: pi.created });
+        price: m.effortless_price, quantity: m.effortless_quantity, description: m.effortless_description, intent: pi.id, customer: pi.customer, created: pi.created });
       return recorded ? 'recorded' : 'already recorded';
     }
     case 'refund.created':

@@ -105,9 +105,17 @@ export async function customerOf(ctx, person) {
  * first payment is the invoice's (recordInvoice). Returns { ours, paid, recorded, row, amount, paymentId }.
  */
 export async function settleSession(ctx, sessionId) {
-  const s = await ctx.client.get(`/checkout/sessions/${encodeURIComponent(sessionId)}`, { expand: ['payment_intent.payment_method'] });
+  const s = await ctx.client.get(`/checkout/sessions/${encodeURIComponent(sessionId)}`, { expand: ['payment_intent.payment_method', 'setup_intent.payment_method'] });
   if (!ours(ctx, s.metadata)) return { ours: false, paid: false };
   const m = s.metadata;
+  // A card saved with no payment (<stripe-card>'s Change card): nothing paid, the person's card on file changes.
+  if (s.mode === 'setup') {
+    const pm = s.setup_intent && typeof s.setup_intent === 'object' && typeof s.setup_intent.payment_method === 'object' ? s.setup_intent.payment_method : null;
+    const customer = typeof s.customer === 'string' ? s.customer : s.customer?.id;
+    if (s.status !== 'complete' || !pm?.id || !customer || String(pm.customer ?? '') !== String(customer) || !ctx.n.people) return { ours: true, paid: false, cardSaved: false };
+    await ctx.db.system(`UPDATE public."${ctx.n.people}" SET stripe_payment_method_id = $2, payment_method_label = $3 WHERE stripe_customer_id = $1`, [customer, pm.id, cardLabel(pm)]);
+    return { ours: true, paid: false, cardSaved: true, card: cardLabel(pm) };
+  }
   const out = { ours: true, paid: s.payment_status === 'paid' || s.payment_status === 'no_payment_required', row: m.effortless_row || null, table: m.effortless_table || null, amount: fromMinor(s.amount_total || 0, s.currency) };
   if (!out.paid) return out;
   if (s.mode === 'subscription') {

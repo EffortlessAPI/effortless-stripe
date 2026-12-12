@@ -36,7 +36,7 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
   // Events made in one second keep their order: Stripe's `created` is seconds, so ties are normal.
   const stamp = () => now() + Math.floor(clock++ / 1000);
   const store = {
-    customers: new Map(), payment_methods: new Map(), checkout_sessions: new Map(), payment_intents: new Map(),
+    customers: new Map(), payment_methods: new Map(), checkout_sessions: new Map(), payment_intents: new Map(), setup_intents: new Map(),
     charges: new Map(), refunds: new Map(), events: new Map(), webhook_endpoints: new Map(), products: new Map(),
     prices: new Map(), subscriptions: new Map(), invoices: new Map(), invoice_payments: new Map(),
     billing_portal_configurations: new Map(), portal_sessions: new Map(), disputes: new Map(),
@@ -189,6 +189,8 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
       for (const li of items) if (li.price && !store.prices.get(li.price).active) return [400, { type: 'invalid_request_error', message: `The price specified is inactive. This field only accepts active prices.`, param: 'line_items[0][price]' }];
       const amount = items.reduce((s, li) => s + Number(li.price ? store.prices.get(li.price).unit_amount : li.price_data.unit_amount) * Number(li.quantity || 1), 0);
       const currency = items[0]?.price ? store.prices.get(items[0].price).currency : items[0]?.price_data?.currency;
+      if (f.mode === 'setup' && !f.currency) return [400, { type: 'invalid_request_error', message: 'Missing required param: currency.', param: 'currency' }];
+      if (f.mode === 'setup' && f.automatic_tax) return [400, { type: 'invalid_request_error', message: 'automatic_tax cannot be used in setup mode.', param: 'automatic_tax' }];
       if (f.mode === 'payment' && !currency) return [400, { type: 'invalid_request_error', message: 'Missing required param: line_items[0][price_data][currency].' }];
       const embedded = f.ui_mode === 'embedded_page';
       if (f.ui_mode && !['embedded_page', 'hosted_page'].includes(f.ui_mode)) return [400, { type: 'invalid_request_error', message: `Invalid ui_mode: must be one of elements, embedded_page, form, or hosted_page`, param: 'ui_mode' }];
@@ -371,6 +373,16 @@ export async function stubStripe({ key = 'sk_test_stub', livemode = false, accou
           store.invoices.set(inv.id, inv); s.invoice = inv.id;
         }
       }
+      event('checkout.session.completed', s);
+      return s;
+    },
+    /** The buyer saves a card on Stripe's page in setup mode: no payment, a setup intent with the card. */
+    setup(sessionId, { last4 = '4242' } = {}) {
+      const s = store.checkout_sessions.get(sessionId);
+      const pm = newPaymentMethod(s.customer, card(last4));
+      const si = { id: id('seti'), object: 'setup_intent', customer: s.customer, payment_method: pm.id, status: 'succeeded', metadata: {}, created: stamp(), livemode };
+      store.setup_intents.set(si.id, si);
+      s.setup_intent = si.id; s.status = 'complete'; s.payment_status = 'no_payment_required'; s.amount_total = 0;
       event('checkout.session.completed', s);
       return s;
     },

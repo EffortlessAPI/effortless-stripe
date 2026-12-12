@@ -14,7 +14,7 @@ const T = (name, fn) => test(name, { skip: skip && 'no Postgres at STRIPE_TEST_P
 
 test('the custom elements: one file, every element defined once, no key and no framework', () => {
   const js = fs.readFileSync(path.join(ROOT, 'ui', 'stripe-ui.js'), 'utf8');
-  for (const el of ['stripe-pay', 'stripe-catalog', 'stripe-return', 'stripe-portal', 'stripe-owner']) assert.match(js, new RegExp(`define\\('${el}'`));
+  for (const el of ['stripe-pay', 'stripe-catalog', 'stripe-return', 'stripe-portal', 'stripe-card', 'stripe-owner']) assert.match(js, new RegExp(`define\\('${el}'`));
   assert.ok(!/\bimport\s/.test(js.replace(/await import\(/g, '')), 'no imports: plain custom elements');
   assert.ok(!/sk_(test|live)_|rk_(test|live)_/.test(js));
   const html = fs.readFileSync(path.join(ROOT, 'ui', 'setup.html'), 'utf8');

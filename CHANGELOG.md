@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 (2026-12-11)
+
+Saved cards everywhere a signed-in person buys, and a place to manage the card.
+
+- A catalog purchase (one-time price) offers to keep the card on Stripe's page, as paying a row already did.
+- With a saved card, Buy offers "Buy with Visa ending 4242", then Confirm: no page. A double click is one charge
+  (each purchase carries its own id); a card the bank wants confirmed goes to the page. A subscription still starts on
+  Stripe's page.
+- `<stripe-card>`: the person's saved card on an account page, Change card (saves a new one, charges nothing) and
+  Forget this card.
+
+To take it: UPGRADE.md (replace `server/stripe/`, keep the config); no rulebook change. Then put `<stripe-card>` on the
+signed-in person's own page (INTEGRATE.md, step on the app's pages).
+
 ## 0.1.2 (2026-12-11)
 
 Dev takes payments as soon as its database has the seed's schema, with no restart. The server checked the database
