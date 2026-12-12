@@ -6,6 +6,7 @@
 //   <stripe-pay price="gold-monthly"></stripe-pay>  buy a catalog price; quantity="2" for more than one
 //       label="Pay the fee"   the button's words      hosted   go to Stripe's page instead of the form in a panel
 //       no-hint               without the line under the button naming the test card (test mode only)
+//       amount="15"           the price, so a one-click purchase says what it will charge (stripe-catalog sets it)
 //   <stripe-catalog></stripe-catalog>              what is for sale (the rulebook's products and prices), each with its button
 //   <stripe-return></stripe-return>                on the success page: says "paid" at once (the server asks Stripe)
 //   <stripe-portal></stripe-portal>                a subscriber's Stripe page: change card, cancel, invoices
@@ -152,7 +153,7 @@ class StripePay extends HTMLElement {
     try {
       // A purchase has nothing "due" to make a double click one charge: this purchase's own id does (see buySaved).
       const r = await call('POST', '/pay-saved', what.price ? { ...what, attempt: this.state.attempt } : what);
-      this.state.confirming = false; this.state.attempt = null;
+      this.state.confirming = false; this.state.armed = false; this.state.attempt = null;
       this.set({ busy: false, done: `Paid ${money(r.amount, this.state.status.currency)} with your saved card. Thank you.`, paymentId: r.paymentId });
       paid({ ...what, amount: r.amount, paymentId: r.paymentId });
     } catch (e) {
@@ -184,10 +185,14 @@ class StripePay extends HTMLElement {
         <button data-act="pay" ${st.busy ? 'disabled' : ''}>Another card</button>
         <button class="link" data-act="forget" ${st.busy ? 'disabled' : ''}>Forget this card</button>`;
     } else if (what.price && !this.hasAttribute('recurring') && s.card && !st.savedFailed) {
-      // A purchase with the saved card asks once more: a stray click must not buy anything.
+      // A purchase with the saved card asks once more, and a double click cannot answer it (2026-12-11: the Confirm
+      // button sat where Buy was, so a double click bought). Cancel takes Buy's place; Pay is beside it, says the
+      // amount, and is held back for a moment after it appears.
+      const amount = this.getAttribute('amount');
+      const sum = amount != null && amount !== '' ? money(Number(amount) * Number(what.quantity || 1), s.currency) : null;
       body = st.confirming
-        ? `<button class="primary" data-act="saved" ${st.busy ? 'disabled' : ''}>Confirm: pay with ${esc(s.card)}</button>
-           <button data-act="cancel" ${st.busy ? 'disabled' : ''}>Cancel</button>`
+        ? `<button data-act="cancel" ${st.busy ? 'disabled' : ''}>Cancel</button>
+           <button class="primary" data-act="saved" ${st.busy || !st.armed ? 'disabled' : ''}>Pay${sum ? ` ${esc(sum)}` : ''} with ${esc(s.card)}</button>`
         : `<button class="primary" data-act="ask" ${st.busy ? 'disabled' : ''}>${esc(label)} with ${esc(s.card)}</button>
            <button data-act="pay" ${st.busy ? 'disabled' : ''}>Another card</button>`;
     } else body = `<button class="primary" data-act="pay" ${st.busy ? 'disabled' : ''}>${esc(label)}</button>`;
@@ -198,11 +203,16 @@ class StripePay extends HTMLElement {
     this.shadowRoot.querySelector('[data-act="pay"]')?.addEventListener('click', () => this.pay());
     this.shadowRoot.querySelector('[data-act="saved"]')?.addEventListener('click', () => this.paySaved());
     this.shadowRoot.querySelector('[data-act="forget"]')?.addEventListener('click', () => this.forget());
-    this.shadowRoot.querySelector('[data-act="ask"]')?.addEventListener('click', () => this.set({ confirming: true, attempt: newAttempt(), error: null }));
-    this.shadowRoot.querySelector('[data-act="cancel"]')?.addEventListener('click', () => this.set({ confirming: false, attempt: null }));
+    this.shadowRoot.querySelector('[data-act="ask"]')?.addEventListener('click', () => {
+      const attempt = newAttempt();
+      this.set({ confirming: true, armed: false, attempt, error: null });
+      setTimeout(() => { if (this.state.attempt === attempt) this.set({ armed: true }); }, ARM_MS);
+    });
+    this.shadowRoot.querySelector('[data-act="cancel"]')?.addEventListener('click', () => this.set({ confirming: false, armed: false, attempt: null }));
   }
 }
 
+const ARM_MS = 1000; // how long Pay stays held back after it appears: longer than any double click
 const newAttempt = () => (crypto.randomUUID ? crypto.randomUUID() : `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`);
 
 // -------------------------------------------------------------------------------------------- <stripe-card>
@@ -267,7 +277,7 @@ class StripeCatalog extends HTMLElement {
       .card { border: 1px solid var(--ln); border-radius: 12px; padding: 14px; } h3 { margin: 0 0 4px; font-size: 17px; } .price { margin-top: 10px; }</style>
       ${c.products.length ? `<div class="grid">${c.products.map((p) => `<div class="card" part="product"><h3>${esc(p.title)}</h3>${p.description ? `<div class="muted">${esc(p.description)}</div>` : ''}
         ${p.prices.map((x) => `<div class="price"><div>${x.title ? `${esc(x.title)}: ` : ''}<strong>${esc(every(x, x.interval, x.intervalCount))}</strong></div>
-          <stripe-pay price="${esc(x.id)}" label="${x.interval ? 'Subscribe' : 'Buy'}"${x.interval ? ' recurring' : ''} no-hint${hosted}></stripe-pay></div>`).join('')}</div>`).join('')}</div>`
+          <stripe-pay price="${esc(x.id)}" amount="${esc(x.amount)}" label="${x.interval ? 'Subscribe' : 'Buy'}"${x.interval ? ' recurring' : ''} no-hint${hosted}></stripe-pay></div>`).join('')}</div>`).join('')}</div>`
         : '<span class="muted">Nothing is for sale yet.</span>'}
       ${c.products.length && (await status()).mode === 'test' ? '<div class="muted" style="font-size:12px;margin-top:8px">Test mode: card 4242 4242 4242 4242, any future date, any CVC.</div>' : ''}`;
   }

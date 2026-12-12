@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 (2026-12-11)
+
+A one-click purchase's confirmation cannot be answered by a double click: Cancel takes Buy's place, Pay is beside it,
+says the amount ("Pay $350.00 with Visa ending 4242") and is held back for a second after it appears. To take it:
+replace `server/stripe/` (UPGRADE.md); nothing else changes.
+
 ## 0.1.3 (2026-12-11)
 
 Saved cards everywhere a signed-in person buys, and a place to manage the card.
