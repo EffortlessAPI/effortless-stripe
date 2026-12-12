@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 (2026-12-11)
+
+Dev takes payments as soon as its database has the seed's schema, with no restart. The server checked the database
+once, at its start; a Dev server started before the rebuild that built the seed's SQL in kept saying "no stripe schema
+yet" (and the pay button stayed off) until someone restarted it. In Dev a request to /api/stripe now checks again, at
+most every 5 seconds, while the server is not ready for a reason other than its keys. Beta and Production are
+unchanged: one that cannot take payments still does not start. To take it: replace the project's server/stripe/server/
+with this version's (UPGRADE.md); nothing else changes.
+
 ## 0.1.1 (2026-12-11)
 
 Guest checkout, Collect tax and Saved cards are a choice of true / false: the platform's seed registry has no

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { pgAvailable, freshDb } from './helpers.mjs';
 import { stubStripe } from './stub-stripe.mjs';
-import { projectDb, projectServer, rows, ROW_CONFIG } from './project.mjs';
+import { buildProject, projectDb, projectServer, rows, ROW_CONFIG } from './project.mjs';
 
 const skip = !(await pgAvailable());
 const T = (name, fn) => test(name, { skip: skip && 'no Postgres at STRIPE_TEST_PG' }, fn);
@@ -351,4 +351,19 @@ T('the doorbell registers itself on a published stage: PW_PUBLIC_URL, else a req
     assert.equal(stripe.requests((q) => q.path === '/v1/webhook_endpoints' && q.method === 'POST').length, 1);
     await c.close();
   } finally { await stripe.close(); await db.drop(); }
+});
+
+T('Dev whose database is rebuilt after its server started takes payments without a restart', async () => {
+  const stripe = await stubStripe();
+  const db = await freshDb('rebuiltlater');
+  let dev = null;
+  try {
+    dev = await projectServer({ db, stripe, env: { STAGE: 'dev' }, recheckMs: 0 });
+    assert.equal(dev.started.ok, false);
+    assert.match(dev.started.problems.join(' '), /no stripe schema yet/);
+    assert.equal((await dev.call('GET', '/api/stripe/status', null, { as: 'p-ann' })).body.configured, false);
+    await buildProject(db); // the rebuild that builds the seed's ERBCustomizations row in
+    const st = await dev.call('GET', '/api/stripe/status', null, { as: 'p-ann' });
+    assert.equal(st.body.configured, true, JSON.stringify(st.body.problems));
+  } finally { await dev?.close(); await stripe.close(); await db.drop(); }
 });

@@ -37,7 +37,7 @@ export function parseCookies(header = '') {
   return out;
 }
 
-export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = process.env, fetchImpl = globalThis.fetch, apiBase, log = console, isOwner = null, feedEveryMs } = {}) {
+export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = process.env, fetchImpl = globalThis.fetch, apiBase, log = console, isOwner = null, feedEveryMs, recheckMs = 5000 } = {}) {
   if (!pool && !signIn) throw new Error('stripePayments needs { pool } (a pg Pool on DATABASE_URL), and { signIn } when the sign-in seed is installed');
   const cfg = loadConfig(dir, env);
   const stage = stageOf(env);
@@ -74,8 +74,10 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
 
   // ---------------------------------------------------------------- start
   const problem = (says) => { ctx.problems.push(says); };
+  let feedRunning = false; let said = '';
   const start = async () => {
     const published = stage !== 'dev';
+    ctx.problems = [...keys.problems]; // each start judges afresh (Dev checks again: settle, below)
     if (ctx.client) {
       try {
         ctx.account = await ctx.client.get('/account');
@@ -108,11 +110,27 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
     if (ctx.problems.length && published) {
       throw new Error(`stripe: ${stage} cannot take payments, so the server does not start. ${ctx.problems.join(' ')}`);
     }
-    for (const p of ctx.problems) log.error?.(`stripe: not ready: ${p}`);
-    if (ctx.client && !ctx.problems.some((p) => /database/.test(p))) ctx.feed.start();
+    const now = ctx.problems.join('\n');
+    if (now !== said) for (const p of ctx.problems) log.error?.(`stripe: not ready: ${p}`);
+    if (ctx.client && !feedRunning && !ctx.problems.some((p) => /database/.test(p))) { feedRunning = true; ctx.feed.start(); }
     void ctx.endpoint.atStart();
-    if (!ctx.problems.length) log.log?.(`stripe: ${stage} ready (${ctx.live ? 'live' : 'test'} payments)`);
+    if (!ctx.problems.length && now !== said) log.log?.(`stripe: ${stage} ready (${ctx.live ? 'live' : 'test'} payments)`);
+    said = now;
     return { ok: !ctx.problems.length, problems: ctx.problems };
+  };
+
+  // Dev checks again. Its server starts before or beside a rebuild of its database (the seed's schema arrives with
+  // the rebuild that builds the ERBCustomizations row in), and a check made once at start kept saying "no stripe
+  // schema yet" until someone restarted the server (2026-12-11). While Dev is not ready for a reason other than its
+  // keys (those come from the environment, which a restart alone changes), a request to /api/stripe checks again,
+  // at most every recheckMs. A published stage that cannot take payments never started, so it has nothing to settle.
+  let checking = null; let checkedAt = 0;
+  const settle = () => {
+    if (stage !== 'dev' || !ctx.problems.length || keys.problems.length) return null;
+    if (checking) return checking;
+    if (Date.now() - checkedAt < recheckMs) return null;
+    checking = start().catch((e) => log.error?.(`stripe: checking again: ${e.message}`)).finally(() => { checkedAt = Date.now(); checking = null; });
+    return checking;
   };
 
   // ---------------------------------------------------------------- requests
@@ -144,6 +162,7 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
       if (req.method === 'GET' && sub === '/setup') return sendFile(res, 'setup.html');
       if (req.method === 'GET' && sub.startsWith('/ui/')) return sendFile(res, sub.slice(4));
       if (sub !== '/notify') void ctx.endpoint.fromRequest(req);
+      await settle();
       const w = sub === '/notify' ? null : await who(req);
       req.stripe = { who: w, owner: sub === '/notify' ? false : await ownerOf(req, w) };
       req.query ??= Object.fromEntries(new URL(req.originalUrl || req.url, 'http://local').searchParams);

@@ -54,8 +54,12 @@ CREATE VIEW vw_registrations AS SELECT r.*, r.title AS name,
 export const ROW_CONFIG = { payTable: 'Registrations', payAmountField: 'AmountToPay', peopleTable: 'Participants', peopleKeyField: 'ParticipantId', peopleEmailField: 'Email', ownerRole: 'office' };
 
 /** A database with the project's tables, the seed's tables and the seed's SQL. */
-export async function projectDb(name, overrides = ROW_CONFIG, { recurring = false } = {}) {
-  const db = await freshDb(name);
+export async function projectDb(name, overrides = ROW_CONFIG, opts = {}) {
+  return buildProject(await freshDb(name), overrides, opts);
+}
+
+/** What a rebuild of Dev puts in a database: the project's tables and the seed's SQL. */
+export async function buildProject(db, overrides = ROW_CONFIG, { recurring = false } = {}) {
   const cfg = loadConfig(configDir(overrides), {});
   await db.pool.query(PROJECT_SQL);
   const tables = { ...(cfg.productsTable ? catalogTables(cfg) : {}), ...recordTables(cfg, { recurring }) };
@@ -98,12 +102,12 @@ export const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1
  * The project's server: express.json() first (as the Loops template has it, so the doorbell must work behind it),
  * the seed, a project route, and a 404 for the rest. Returns { base, call, payments, close }.
  */
-export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {}, signIn = true, isOwner, fetchImpl, start = true, jsonFirst = true, people, dbUrl, extra }) {
+export async function projectServer({ db, stripe, config = ROW_CONFIG, env = {}, signIn = true, isOwner, fetchImpl, start = true, jsonFirst = true, people, dbUrl, extra, recheckMs }) {
   const dir = configDir(config);
   const pool = new pg.Pool({ connectionString: dbUrl || db.url, max: 4 });
   const si = signIn ? fakeSignIn(pool, people) : null;
   const payments = stripePayments({ pool, signIn: si, dir, env: { STRIPE_SECRET_KEY: stripe.key, STRIPE_PUBLISHABLE_KEY: 'pk_test_stub', ...env },
-    apiBase: stripe.base, log: process.env.STRIPE_TEST_LOG ? console : silent, isOwner, fetchImpl, feedEveryMs: 3600000 });
+    apiBase: stripe.base, log: process.env.STRIPE_TEST_LOG ? console : silent, isOwner, fetchImpl, feedEveryMs: 3600000, recheckMs });
   const app = express();
   if (jsonFirst) app.use(express.json());
   app.use(payments.middleware);
