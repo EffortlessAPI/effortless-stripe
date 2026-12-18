@@ -93,6 +93,13 @@ effortless cloneSeed effortlessapi/effortless-stripe server/stripe
 The keys go in each stage's Secrets (Settings > Secrets on effortlessapi.com), typed by the owner:
 `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY`. Never in a chat, a file or the rulebook.
 
+### Publishing before you have the keys
+
+On the stage's Secrets card, tick "Not set up yet" for this seed. The stage
+publishes, the app runs with payments off (every pay button says "Payments are not set up yet." and nothing is
+charged or asked of Stripe), and the rest of the app works as usual. When you have the keys, type them in the stage's
+Secrets and publish again: payments are on.
+
 ## The rules it keeps
 
 - **No key in a file.** Keys are the stage's Secrets; the config holds public answers; logs and the owner page

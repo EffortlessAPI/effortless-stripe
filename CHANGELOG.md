@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.5 (2026-12-18)
+
+A stage can be published before it has its Stripe keys. The manifest says so (`platform.canWait`), and the platform
+then marks the stage with `PW_SEEDS_WAITING` (a comma-separated list of seed ids) when the owner ticks "Not set up
+yet" on the stage's Secrets card. With `effortless-stripe` in that list the seed is off and nothing else: `start()`
+never throws and calls neither Stripe nor the database (no feed, no doorbell, no catalog sync), it logs once that
+payments are not set up on the stage yet, `GET /api/stripe/status` answers `configured: false, waiting: true`, and
+every other `/api/stripe` route (the doorbell included) answers 503 `{ ok: false, code: 'payments_not_set_up' }`.
+The keys do not matter while the mark is there. The elements show "Payments are not set up yet." in grey (a disabled
+pay button beside it; `<stripe-portal>` shows nothing), never an error. Without the mark nothing changes.
+To take it: replace `server/stripe/` (UPGRADE.md); nothing else changes.
+
 ## 0.1.4 (2026-12-11)
 
 A one-click purchase's confirmation cannot be answered by a double click: Cancel takes Buy's place, Pay is beside it,

@@ -16,9 +16,15 @@
 // read as that person (signIn.asCaller: row-level security decides), and the seed's writes are system writes
 // (signIn.asSystem). Without it, everyone is a guest, and the owner page opens in Dev only (or through
 // options.isOwner(req), the project's own protection).
+//
+// Waiting: a published stage the owner publishes before they have the keys carries this seed's id in
+// PW_SEEDS_WAITING (the manifest's platform.canWait). Then the seed is off and nothing else: start() never throws and
+// never calls Stripe or the database (no feed, no doorbell, no catalog sync); GET /status says so (configured false,
+// waiting true) so the elements show "Payments are not set up yet"; every other /api/stripe route answers 503
+// payments_not_set_up. The keys do not matter while waiting: the platform takes the mark away when they are typed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { SEED_DIR, loadConfig, stageOf } from './config.js';
+import { SEED_DIR, loadConfig, stageOf, isWaiting } from './config.js';
 import { readKeys } from './keys.js';
 import { physical } from './names.js';
 import { stripeClient } from './stripe-api.js';
@@ -41,9 +47,10 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
   if (!pool && !signIn) throw new Error('stripePayments needs { pool } (a pg Pool on DATABASE_URL), and { signIn } when the sign-in seed is installed');
   const cfg = loadConfig(dir, env);
   const stage = stageOf(env);
+  const waiting = isWaiting(env);
   const keys = readKeys(cfg, env);
   const ctx = {
-    cfg, env, stage, keys, log, live: keys.want === 'live', n: physical(cfg), problems: [...keys.problems],
+    cfg, env, stage, keys, log, waiting, live: keys.want === 'live', n: physical(cfg), problems: [...keys.problems],
     client: keys.secret ? stripeClient({ key: keys.secret, version: cfg.stripeVersion, base: apiBase, fetchImpl }) : null,
     currency: cfg.currency || null, account: null, payKey: null, hasSubscriptionLink: false, signedIn: !!signIn,
     db: {
@@ -74,8 +81,14 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
 
   // ---------------------------------------------------------------- start
   const problem = (says) => { ctx.problems.push(says); };
-  let feedRunning = false; let said = '';
+  let feedRunning = false; let said = ''; let saidWaiting = false;
+  const notSetUp = `Payments are not set up on ${stage} yet.`;
   const start = async () => {
+    if (waiting) {
+      if (!saidWaiting) log.log?.(`stripe: payments are not set up on ${stage} yet (the stage publishes without them); put the keys in the stage's Secrets and publish again`);
+      saidWaiting = true;
+      return { ok: false, waiting: true, problems: [] };
+    }
     const published = stage !== 'dev';
     ctx.problems = [...keys.problems]; // each start judges afresh (Dev checks again: settle, below)
     if (ctx.client) {
@@ -154,8 +167,22 @@ export function stripePayments({ pool, signIn = null, dir = SEED_DIR, env = proc
     let p;
     try { p = new URL(req.originalUrl || req.url, 'http://local').pathname; } catch { return next(); }
     if (p !== '/api/stripe' && !p.startsWith('/api/stripe/')) {
-      if (p.startsWith('/api/')) void ctx.endpoint.fromRequest(req);
+      if (p.startsWith('/api/') && !waiting) void ctx.endpoint.fromRequest(req);
       return next();
+    }
+    if (waiting) {
+      const sub = p.slice('/api/stripe'.length) || '/';
+      if (req.method === 'GET' && sub === '/setup') return sendFile(res, 'setup.html');
+      if (req.method === 'GET' && sub.startsWith('/ui/')) return sendFile(res, sub.slice(4));
+      // What the app's page reads to draw its buttons: payments are off, in words. Nothing is asked of anyone.
+      if (req.method === 'GET' && sub === '/status') {
+        return json(res, 200, {
+          configured: false, waiting: true, says: notSetUp, mode: keys.want, stage, currency: null, publishableKey: null,
+          signedIn: false, guestCheckout: cfg.guestCheckout, savedCards: false, card: null, owner: false,
+          sells: { rows: cfg.payTable || null, catalog: !!ctx.n.prices, subscriptions: false }, stripeJs: null,
+        });
+      }
+      return json(res, 503, { ok: false, code: 'payments_not_set_up', error: notSetUp });
     }
     try {
       const sub = p.slice('/api/stripe'.length) || '/';

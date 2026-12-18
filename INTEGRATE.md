@@ -215,6 +215,11 @@ Stripe, so there is no signing secret), at the stage's public address.
 Works when: on the stage, the setup page shows the live account (on Production), the doorbell registered, and a
 first real payment recorded.
 
+**Publishing before you have the keys.** An owner without live keys yet ticks "Not set up yet" on the stage's Secrets
+card. The platform then publishes the stage with `PW_SEEDS_WAITING` naming this seed: the server starts, calls neither
+Stripe nor the database for payments, and `/api/stripe` answers 503 `payments_not_set_up`; the elements say "Payments
+are not set up yet." The app needs no change for it. When the keys are typed in the stage's Secrets, publish again.
+
 ## What not to do
 
 - Do not ask for a key in the chat, or put one in a file, the rulebook, the config or a log.

@@ -13,6 +13,8 @@
 //   <stripe-card></stripe-card>                    the signed-in person's saved card: see it, change it, forget it
 //   <stripe-owner></stripe-owner>                  the owner page (served at /api/stripe/setup)
 //
+// A stage published before it has its keys ("Not set up yet" on its Secrets card) has payments off: every element
+// then says "Payments are not set up yet." in grey (<stripe-portal> shows nothing), with no error and no live button.
 // A payment fires `stripe-paid` on document with { row, price, amount, paymentId }, so the app can reload its rows.
 // The card is typed into Stripe's own frame (Stripe.js, from js.stripe.com) and never touches the app.
 // Colours: --stripe-accent, --stripe-bg, --stripe-fg, --stripe-muted, --stripe-line on any ancestor.
@@ -23,7 +25,7 @@ const call = async (method, path, body) => {
     headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
   });
   let data = {}; try { data = await r.json(); } catch { /* empty */ }
-  if (!r.ok) throw Object.assign(new Error(data.message || data.error || `${r.status}`), { status: r.status, code: data.error, data });
+  if (!r.ok) throw Object.assign(new Error(data.message || data.error || `${r.status}`), { status: r.status, code: data.code || data.error, data });
   return data;
 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,7 +43,13 @@ const every = (n, interval, count) => (interval ? `${money(n.amount, n.currency)
 
 // One status for the page, read again after a payment or a card is forgotten.
 let statusP = null;
-const status = (fresh = false) => { if (!statusP || fresh) statusP = call('GET', '/status').catch((e) => ({ error: e.message })); return statusP; };
+// Payments off on this stage (published without its keys): the status says waiting, and so does any route's 503.
+const NOT_SET_UP = 'Payments are not set up yet.';
+const notSetUp = (e) => e?.code === 'payments_not_set_up';
+const status = (fresh = false) => {
+  if (!statusP || fresh) statusP = call('GET', '/status').catch((e) => (notSetUp(e) ? { waiting: true, configured: false } : { error: e.message }));
+  return statusP;
+};
 const paid = (detail) => { status(true); document.dispatchEvent(new CustomEvent('stripe-paid', { detail })); };
 
 const BASE_CSS = `
@@ -123,7 +131,9 @@ class StripePay extends HTMLElement {
   attributeChangedCallback() { if (this.isConnected && this.state.status) this.render(); }
   async load() {
     const row = this.getAttribute('row');
-    const [s, due] = await Promise.all([status(), row ? call('GET', `/row/${encodeURIComponent(row)}`).catch((e) => ({ error: e.message, code: e.code })) : null]);
+    // The status first: a stage with payments off is not asked what a row owes.
+    const s = await status();
+    const due = row && !s.waiting ? await call('GET', `/row/${encodeURIComponent(row)}`).catch((e) => ({ error: e.message, code: e.code })) : null;
     this.state.status = s; this.state.due = due; this.render();
   }
   set(patch) { Object.assign(this.state, patch); this.render(); }
@@ -139,7 +149,7 @@ class StripePay extends HTMLElement {
       const out = await checkoutPanel({ title: this.getAttribute('label') || 'Pay', publishableKey: r.publishableKey || s.publishableKey, clientSecret: r.clientSecret, stripeJs: s.stripeJs });
       if (!out.complete) { this.set({ busy: false }); return; }
       await this.confirm(r.sessionId, what);
-    } catch (e) { this.set({ busy: false, error: e.message }); }
+    } catch (e) { if (notSetUp(e)) { this.state.status = { waiting: true }; this.set({ busy: false }); return; } this.set({ busy: false, error: e.message }); }
   }
   async confirm(sessionId, what) {
     this.set({ busy: true, note: 'Checking with Stripe…' });
@@ -174,6 +184,7 @@ class StripePay extends HTMLElement {
     if (!st.status) body = '<span class="muted">…</span>';
     else if (s.error) body = `<span class="err">${esc(s.error)}</span>`;
     else if (!what) body = '<span class="err">stripe-pay needs row="…" or price="…".</span>';
+    else if (s.waiting || notSetUp(st.due)) body = `<button class="primary" disabled>${esc(this.getAttribute('label') || 'Pay')}</button> <span class="muted" part="not-set-up">${NOT_SET_UP}</span>`;
     else if (!s.configured) body = `<button class="primary" disabled>${esc(label)}</button> <span class="muted">Card payments are not connected yet.</span>`;
     else if (!s.signedIn && !s.guestCheckout) body = '<span class="muted">Sign in to pay.</span>';
     else if (st.due?.code === 'sign_in_required') body = '<span class="muted">Sign in to pay.</span>';
@@ -248,6 +259,7 @@ class StripeCard extends HTMLElement {
     let body;
     if (!st.status) body = '<span class="muted">…</span>';
     else if (s.error) body = `<span class="err">${esc(s.error)}</span>`;
+    else if (s.waiting) body = `<span class="muted" part="not-set-up">${NOT_SET_UP}</span>`;
     else if (!s.savedCards) body = '';
     else if (!s.signedIn) body = '<span class="muted">Sign in to see your card.</span>';
     else if (!s.configured) body = '<span class="muted">Card payments are not connected yet.</span>';
@@ -269,8 +281,13 @@ class StripeCatalog extends HTMLElement {
   constructor() { super(); this.attachShadow({ mode: 'open' }); }
   async connectedCallback() {
     this.shadowRoot.innerHTML = `<style>${BASE_CSS}</style><span class="muted">…</span>`;
+    const calm = () => { this.shadowRoot.innerHTML = `<style>${BASE_CSS}</style><span class="muted" part="not-set-up">${NOT_SET_UP}</span>`; };
+    if ((await status()).waiting) return calm();
     let c;
-    try { c = await call('GET', '/catalog'); } catch (e) { this.shadowRoot.innerHTML = `<style>${BASE_CSS}</style><span class="err">${esc(e.message)}</span>`; return; }
+    try { c = await call('GET', '/catalog'); } catch (e) {
+      if (notSetUp(e)) return calm();
+      this.shadowRoot.innerHTML = `<style>${BASE_CSS}</style><span class="err">${esc(e.message)}</span>`; return;
+    }
     const hosted = this.hasAttribute('hosted') ? ' hosted' : '';
     this.shadowRoot.innerHTML = `<style>${BASE_CSS}
       .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
@@ -302,7 +319,7 @@ class StripeReturn extends HTMLElement {
         show('ok', `Paid${c.amount != null ? ` ${esc(money(c.amount, s.currency))}` : ''}. Thank you.${c.paymentId ? ` <a href="${API}/receipt/${encodeURIComponent(c.paymentId)}${s.signedIn ? '' : `?session=${encodeURIComponent(id)}`}" target="_blank" rel="noopener">Receipt</a>` : ''}`);
         paid({ row: c.row, amount: c.amount, paymentId: c.paymentId });
       } else show('muted', 'Stripe is still confirming your payment (a bank transfer can take a few days). You will see it here when it is done.');
-    } catch (e) { show('err', esc(e.message)); }
+    } catch (e) { if (notSetUp(e)) show('muted', NOT_SET_UP); else show('err', esc(e.message)); }
   }
 }
 
@@ -334,8 +351,10 @@ class StripeOwner extends HTMLElement {
   }
   disconnectedCallback() { document.removeEventListener('ml-session', this.onSession); }
   async load(fresh = false) {
+    const s = await status();
+    if (s.waiting) { this.state = { waiting: s.says || NOT_SET_UP }; this.render(); return; }
     try { this.state = { data: await call('GET', `/owner${fresh ? '?fresh=1' : ''}`) }; }
-    catch (e) { this.state = { error: e.message, status: e.status }; }
+    catch (e) { this.state = notSetUp(e) ? { waiting: e.message } : { error: e.message, status: e.status }; }
     this.render();
   }
   async sync() {
@@ -369,6 +388,9 @@ class StripeOwner extends HTMLElement {
       ul { margin: 4px 0; padding-left: 20px; } li { margin: 2px 0; } .flash { padding: 8px 12px; border-radius: 8px; background: rgba(99,91,255,.08); margin: 12px 0; }
       .scroll { overflow-x: auto; } form.refund { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; } form.refund input { width: 110px; }
     </style>`;
+    if (st.waiting) {
+      this.shadowRoot.innerHTML = `${css}<h1>Payments</h1><p class="muted">${esc(st.waiting)} The stage was published without them: put the two Stripe keys in the stage's Secrets and publish again.</p>`; return;
+    }
     if (st.error) {
       const why = st.status === 401 ? 'Sign in as the app\'s owner to see this page.' : st.status === 403 ? 'Only the app\'s owner can see this page.' : st.error;
       this.shadowRoot.innerHTML = `${css}<h1>Payments</h1><p class="err">${esc(why)}</p>`; return;

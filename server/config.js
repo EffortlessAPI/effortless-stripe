@@ -133,3 +133,10 @@ export function stageOf(env = process.env) {
   return stage || 'dev';
 }
 export const isDev = (env = process.env) => stageOf(env) === 'dev';
+
+/**
+ * The seeds the platform publishes this stage without (PW_SEEDS_WAITING, a comma-separated list of seed ids, set on
+ * a published stage whose owner ticked "Not set up yet" on its Secrets card). Waiting wins over any key.
+ */
+export const seedsWaiting = (env = process.env) => String(env.PW_SEEDS_WAITING || '').split(',').map((s) => s.trim()).filter(Boolean);
+export const isWaiting = (env = process.env) => seedsWaiting(env).includes(MANIFEST.seed.id);

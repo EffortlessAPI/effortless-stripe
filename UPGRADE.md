@@ -32,4 +32,9 @@ Works when: the doctor prints "Everything is wired" and the owner page shows no 
 
 ## 3. Follow the CHANGELOG's own steps for each version crossed
 
+- **0.1.4 to 0.1.5**: a stage can be published without its keys ("Not set up yet" on its Secrets card; the platform
+  sets `PW_SEEDS_WAITING`), and then runs with payments off instead of refusing to start. Replacing `server/stripe/`
+  (step 1) is all: no setting, rulebook row, SQL, server wiring or page of the project changes, and install.mjs has
+  nothing new to write.
+
 Works when: every "a project must" line in the crossed entries is done.

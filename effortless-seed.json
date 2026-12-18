@@ -1,7 +1,7 @@
 {
   "seed": {
     "id": "effortless-stripe",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "displayName": "Payments with Stripe",
     "tagline": "Take card payments for what a row owes or from a catalog. Test keys everywhere but Production, every payment recorded once, the rulebook stays the source of truth.",
     "description": "Adds Stripe payments to a project's own server (server/stripe). People pay what a row owes (a registration's AmountToPay, read on the server, never sent by the browser) or buy from a catalog of products and prices kept in the rulebook and synced to Stripe (the rulebook wins; a change made in Stripe is set back). Subscriptions, the customer portal, saved cards, refunds as rows of their own, receipts or invoices, and tax. Every payment Stripe reports is recorded once, from a pull feed and a self-registering webhook that is only a doorbell (the event is read back from Stripe, so there is no signing secret). The owner page shows the account check in words, what Stripe charges with its sources, payments, refunds, subscriptions, customers and disputes. With the sign-in seed, buyers are its people and the owner is its admin. No SDK, no runtime dependency.",
@@ -39,6 +39,7 @@
     "liveStages": [
       "production"
     ],
+    "canWait": true,
     "publicPaths": [
       "/api/stripe/notify"
     ],
@@ -46,7 +47,8 @@
       "STRIPE_SECRET_KEY": "The stage's Stripe secret or restricted key. Secret: the stage's Secrets only.",
       "STRIPE_PUBLISHABLE_KEY": "The stage's publishable key. Public, but kept with the secret one so the pair matches.",
       "PW_PUBLIC_URL": "The stage's own address: where Stripe sends buyers back and where the doorbell is registered. Without it, the Host of a real request (never Origin).",
-      "PW_PUBLIC_PATHS": "The paths a stage behind an access code lets through; the doorbell /api/stripe/notify must be one. Without it on a gated stage the feed alone records payments, within 5 minutes."
+      "PW_PUBLIC_PATHS": "The paths a stage behind an access code lets through; the doorbell /api/stripe/notify must be one. Without it on a gated stage the feed alone records payments, within 5 minutes.",
+      "PW_SEEDS_WAITING": "Seed ids, comma-separated, that a published stage runs without (Not set up yet, ticked on its Secrets card). With effortless-stripe in it, payments are off: the server starts, calls nobody, and /api/stripe answers 503 payments_not_set_up."
     }
   },
   "stages": {
